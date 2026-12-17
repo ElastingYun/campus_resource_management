@@ -44,6 +44,22 @@ async function setup() {
   return { ...access, actor, request, room };
 }
 describe("trusted B resource access", () => {
+  it("checks an off-page room by its exact ID under the current read session", async () => {
+    const { session, request, room, actor } = await setup();
+    const id = "9007199254740993";
+    request
+      .mockResolvedValueOnce(Response.json({ ...room, id }))
+      .mockResolvedValueOnce(Response.json(room));
+    await expect(session.getRoom(id)).resolves.toMatchObject({ id });
+    expect(request.mock.calls[0]?.[0]).toBe(`/api/v1/resources/rooms/${id}`);
+    expect(request.mock.calls[0]?.[1]?.method).toBe("GET");
+    await expect(session.getRoom(id)).rejects.toMatchObject({
+      uncertain: false,
+    });
+    actor.value = null;
+    await expect(session.getRoom(id)).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
   it("pairs the retained session and fixed same-origin transport with C's identity", async () => {
     const { gateway, session, request } = await setup();
     expect(session.gateway).toBe(gateway);

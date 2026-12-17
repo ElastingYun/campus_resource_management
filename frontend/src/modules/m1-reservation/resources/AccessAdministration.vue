@@ -63,10 +63,28 @@ async function loadRooms() {
     available.push(...result.items);
     if (available.length >= result.total || result.items.length === 0) break;
   }
+  // Keep edits to visible rooms and restore existing grants that just became visible.
+  const selected = new Set([...editRooms.value, ...originalUnavailable.value]);
   rooms.value = available;
+  editRooms.value = available.filter((room) => selected.has(room.id)).map((room) => room.id);
+}
+
+async function refreshRooms() {
+  if (busy.value) return;
+  busy.value = true;
+  message.value = "";
+  try {
+    await loadRooms();
+    message.value = "教室列表已刷新";
+  } catch {
+    message.value = "教室列表刷新失败，已保留原选择。请重试。";
+  } finally {
+    busy.value = false;
+  }
 }
 
 async function run(kind: "read" | "role" | "user") {
+  if (busy.value) return;
   busy.value = true;
   message.value = "";
   try {
@@ -123,6 +141,7 @@ onMounted(() => void run("read"));
       <label>授权教室名称 <select v-model="editRooms" multiple :disabled="allRooms" size="5">
         <option v-for="room in rooms" :key="room.id" :value="room.id">{{ room.name }}</option>
       </select></label>
+      <button type="button" :disabled="busy" @click="refreshRooms">刷新教室列表</button>
       <label><input v-model="allRooms" type="checkbox" />允许全校教室</label>
       <label v-if="selectedUser"><input v-model="enabled" type="checkbox" />启用账号</label>
       <button :disabled="busy">保存账号</button>
