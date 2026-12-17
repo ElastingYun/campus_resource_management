@@ -20,7 +20,7 @@ test("shared App persists room and seat edits and shares one C login with M2", a
   await page.locator("#room-location").fill("隔离测试区");
   await save(page, "POST", "/rooms");
   await page.getByRole("button", { name: "编辑教室", exact: true }).click();
-  await page.locator("#room-name").fill("共享入口持久教室");
+  await page.locator("#room-name").fill(`共享入口持久教室-${code}`);
   await save(page, "PATCH", /\/rooms\/\d+$/);
   await page.getByRole("button", { name: "新增座位", exact: true }).click();
   await page.locator("#resource-code").fill("HOST-01");
@@ -50,7 +50,7 @@ test("shared App persists room and seat edits and shares one C login with M2", a
     .getByRole("button", { name: "查询", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "共享入口持久教室", exact: true }),
+    page.getByRole("heading", { name: `共享入口持久教室-${code}`, exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("cell", { name: "导轨插座", exact: true }),

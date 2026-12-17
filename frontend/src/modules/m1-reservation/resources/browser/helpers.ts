@@ -13,7 +13,7 @@ export async function login(page: Page, account = "b-manager") {
 export async function beginRoom(page: Page, code: string) {
   await page.getByRole("button", { name: "新增教室", exact: true }).click();
   await page.locator("#resource-code").fill(code);
-  await page.locator("#room-name").fill("浏览器合成教室");
+  await page.locator("#room-name").fill(`浏览器合成教室-${code}`);
   await page.locator("#room-location").fill("隔离验收区");
 }
 export async function save(
