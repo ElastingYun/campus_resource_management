@@ -3,9 +3,10 @@
 from typing import Annotated
 from uuid import uuid4
 
-from app.common.auth.domain import Principal, ServiceError, utcnow
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+
+from app.common.auth.domain import Principal, ServiceError, utcnow
 
 Name = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.-]{1,64}$")]
 RoomId = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,18}$")]
