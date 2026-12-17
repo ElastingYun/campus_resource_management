@@ -87,6 +87,11 @@ export function createPrototypeResourceGateway(): ResourceGateway {
         query.offset,
       );
     },
+    async getRoom(id) {
+      const item = rooms.find((room) => room.id === id);
+      if (!item) throw new ResourceMessage("示例教室不存在。");
+      return copy(item);
+    },
     async listSeats(roomId, query) {
       return paginate(
         seats.filter(

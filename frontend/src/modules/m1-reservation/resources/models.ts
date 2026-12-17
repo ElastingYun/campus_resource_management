@@ -48,6 +48,7 @@ export interface SeatQuery extends ListQuery {
 export interface ResourceGateway {
   readonly mode: "prototype" | "unconfigured" | "live";
   listRooms(query: ListQuery, signal?: AbortSignal): Promise<Page<Room>>;
+  getRoom(id: string, signal?: AbortSignal): Promise<Room>;
   listSeats(
     roomId: string,
     query: SeatQuery,

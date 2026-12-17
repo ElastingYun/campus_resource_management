@@ -32,11 +32,6 @@ const canManage = computed(() => session.canManage && !editing.value.pending);
 const canCreateRooms = computed(
   () => session.canCreateRooms && !editing.value.pending,
 );
-const canEditForm = computed(
-  () =>
-    session.canManage &&
-    !(form.value?.kind === "room" && !form.value.id && !session.canCreateRooms),
-);
 const form = computed({
   get: () => editing.value.state.form,
   set: (value) => {
@@ -56,6 +51,15 @@ watch(
 const roomList = ref<Room[]>([]);
 const seatList = ref<Seat[]>([]);
 const selected = ref<Room | null>(null);
+const editorRoomId = computed(() =>
+  form.value?.kind === "seat" ? form.value.roomId : form.value?.id,
+);
+const canEditForm = computed(
+  () =>
+    session.canManage &&
+    (!editorRoomId.value || selected.value?.id === editorRoomId.value) &&
+    !(form.value?.kind === "room" && !form.value.id && !session.canCreateRooms),
+);
 const roomSearch = ref("");
 const seatSearch = ref("");
 const outlet = ref<OutletType | "">("");
@@ -68,6 +72,7 @@ const seatLoading = ref(false);
 const roomError = ref("");
 const seatError = ref("");
 let roomRequest = 0;
+let retryTarget: string | undefined;
 let seatRequest = 0;
 let roomController: AbortController | undefined;
 let seatController: AbortController | undefined;
@@ -80,39 +85,48 @@ const outletLabel: Record<OutletType, string> = {
 const message = (error: unknown) =>
   error instanceof ResourceMessage ? error.message : "操作未完成，请稍后重试。";
 
-async function loadRooms(reset = false) {
+async function loadRooms(reset = false, targetId = editorRoomId.value) {
   if (reset) roomOffset.value = 0;
+  retryTarget = targetId;
   const request = ++roomRequest;
   roomController?.abort();
   roomController = new AbortController();
+  const signal = roomController.signal;
   roomLoading.value = true;
   roomError.value = "";
+  if (targetId && selected.value?.id !== targetId) clearSelection();
   try {
     const result = await session.listRooms(
       { q: roomSearch.value.trim(), limit: 20, offset: roomOffset.value },
-      roomController.signal,
+      signal,
     );
     if (disposed || request !== roomRequest) return;
     roomList.value = result.items;
     roomTotal.value = result.total;
-    roomLoading.value = false;
+    // A retained draft or an acknowledged write can belong to another page.
+    // Never substitute a fuzzy match for its original room.
+    const preferred = targetId ?? selected.value?.id;
     const room =
-      result.items.find((item) => item.id === selected.value?.id) ??
-      result.items[0] ??
-      null;
+      result.items.find((item) => item.id === preferred) ??
+      (targetId ? await session.getRoom(targetId, signal) : result.items[0]);
+    if (disposed || request !== roomRequest) return;
+    roomLoading.value = false;
     if (room) await selectRoom(room);
-    else {
-      selected.value = null;
-      seatList.value = [];
-      seatTotal.value = 0;
-      ++seatRequest;
-      seatController?.abort();
-    }
+    else clearSelection();
   } catch (error) {
     if (!disposed && request === roomRequest) roomError.value = message(error);
   } finally {
     if (!disposed && request === roomRequest) roomLoading.value = false;
   }
+}
+function clearSelection() {
+  ++seatRequest;
+  seatController?.abort();
+  selected.value = null;
+  seatList.value = [];
+  seatTotal.value = 0;
+  seatLoading.value = false;
+  seatError.value = "";
 }
 async function selectRoom(room: Room) {
   selected.value = room;
@@ -156,20 +170,26 @@ function openForm(kind: "room" | "seat", item?: Room | Seat) {
   editing.value.open(kind, item, selected.value?.id);
 }
 async function save() {
-  const flow = editing.value;
-  await flow.save();
-  if (
-    disposed ||
-    flow !== editing.value ||
-    !flow.state.result ||
-    flow.state.form
-  )
-    return;
-  if (flow.state.savedKind === "room") {
-    roomSearch.value = "name" in flow.state.result ? flow.state.result.name : flow.state.result.code;
-    await loadRooms(true);
-  } else await loadSeats(true);
+  if (canEditForm.value) await editing.value.save();
 }
+function restoreRoom() {
+  const result = editing.value.state.result;
+  const savedId = result ? ("name" in result ? result.id : result.room_id) : undefined;
+  void loadRooms(true, editorRoomId.value ?? savedId);
+}
+// A retained write can finish before or after the workspace is remounted.
+watch(
+  () => [editing.value, editing.value.state.result] as const,
+  ([flow, result], [previous]) => {
+    if (!result || flow !== previous) return;
+    if ("name" in result) {
+      roomSearch.value = result.name;
+      void loadRooms(true, result.id);
+    } else if (selected.value?.id === result.room_id)
+      void loadSeats(true);
+    else void loadRooms(true, result.room_id);
+  },
+);
 function beforeUnload(event: BeforeUnloadEvent) {
   if (session.pending) {
     event.preventDefault();
@@ -188,23 +208,17 @@ function guardNavigation(event: MouseEvent) {
 }
 function clearVisible() {
   ++roomRequest;
-  ++seatRequest;
   roomController?.abort();
-  seatController?.abort();
+  clearSelection();
   roomList.value = [];
-  seatList.value = [];
-  selected.value = null;
   roomTotal.value = 0;
-  seatTotal.value = 0;
   roomOffset.value = 0;
   seatOffset.value = 0;
   roomSearch.value = "";
   seatSearch.value = "";
   outlet.value = "";
   roomLoading.value = false;
-  seatLoading.value = false;
   roomError.value = "";
-  seatError.value = "";
 }
 watch(
   () => [
@@ -215,7 +229,7 @@ watch(
   ],
   () => {
     clearVisible();
-    if (retained?.currentActorId) void loadRooms();
+    if (retained?.currentActorId) restoreRoom();
   },
   { flush: "sync" },
 );
@@ -229,7 +243,7 @@ async function seatPage(step: number) {
 }
 onMounted(() => {
   window.addEventListener("beforeunload", beforeUnload);
-  void loadRooms();
+  restoreRoom();
 });
 onUnmounted(() => {
   disposed = true;
@@ -285,9 +299,12 @@ onUnmounted(() => {
         }}{{ form.kind === "room" ? "教室" : "座位" }}
       </h2>
       <p v-if="form.kind === 'seat'" class="hint">
-        所属教室：{{ selected?.name }}
+        所属教室：{{ selected?.id === form.roomId ? selected?.name : `ID ${form.roomId}` }}
       </p>
-      <p v-if="!canEditForm" class="hint" role="status">
+      <p v-if="editorRoomId && selected?.id !== editorRoomId" class="hint" role="status">
+        {{ roomLoading ? "正在核对原教室…" : "未能确认原教室，草稿已保留。请重试读取教室或取消编辑。" }}
+      </p>
+      <p v-else-if="!canEditForm" class="hint" role="status">
         新建教室权限已变化，草稿已保留。请取消或确认权限后再保存。
       </p>
       <form @submit.prevent="save">
@@ -385,7 +402,7 @@ onUnmounted(() => {
         <p v-if="roomLoading" role="status">正在读取教室…</p>
         <div v-else-if="roomError" role="alert">
           <p>{{ roomError }}</p>
-          <button class="secondary" @click="loadRooms()">重试读取教室</button>
+          <button class="secondary" @click="loadRooms(false, retryTarget)">重试读取教室</button>
         </div>
         <p v-else-if="!roomList.length" class="empty">没有符合条件的教室。</p>
         <ul v-else class="room-list">

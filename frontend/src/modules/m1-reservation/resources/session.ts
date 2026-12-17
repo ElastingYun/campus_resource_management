@@ -246,6 +246,8 @@ export function createResourceSession(
       query: Parameters<ResourceGateway["listRooms"]>[0],
       signal?: AbortSignal,
     ) => read(() => gateway.listRooms(query, signal)),
+    getRoom: (id: string, signal?: AbortSignal) =>
+      read(() => gateway.getRoom(id, signal)),
     listSeats: (
       id: string,
       query: Parameters<ResourceGateway["listSeats"]>[1],

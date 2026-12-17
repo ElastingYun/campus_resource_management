@@ -166,6 +166,18 @@ export function createHttpResourceGateway(
         undefined,
         signal,
       ),
+    getRoom: (id, signal) =>
+      send(
+        `/rooms/${idPath(id)}`,
+        "GET",
+        (data) => {
+          const result = room(data);
+          if (result.id !== id) throw new Error("Wrong room response");
+          return result;
+        },
+        undefined,
+        signal,
+      ),
     listSeats: (id, query, signal) =>
       send(
         `/rooms/${idPath(id)}/seats` + queryString({ ...query }),
@@ -202,6 +214,7 @@ export function createUnconfiguredResourceGateway(): ResourceGateway {
   return {
     mode: "unconfigured",
     listRooms: unavailable,
+    getRoom: unavailable,
     listSeats: unavailable,
     createRoom: unavailable,
     updateRoom: unavailable,

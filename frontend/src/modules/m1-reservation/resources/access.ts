@@ -126,6 +126,7 @@ export function createAuthenticatedResourceAccess(options: {
     mode: "live",
     listRooms: (query, signal) =>
       call("read", false, (g) => g.listRooms(query, signal)),
+    getRoom: (id, signal) => call("read", false, (g) => g.getRoom(id, signal)),
     listSeats: (id, query, signal) =>
       call("read", false, (g) => g.listSeats(id, query, signal)),
     createRoom: (draft) =>
