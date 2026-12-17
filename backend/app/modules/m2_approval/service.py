@@ -114,6 +114,17 @@ class ApprovalService:
             )
         )
 
+    def _already_reviewed(self, conn, principal, row):
+        if not row["rules"].get("campus_policy"):
+            return False
+        return (
+            conn.execute(
+                "SELECT 1 FROM c_decisions WHERE application_id=%s AND actor_id=%s",
+                (row["id"], principal.subject_id),
+            ).fetchone()
+            is not None
+        )
+
     def _can_revoke(self, principal, row, now):
         if (
             row["revoked"]
@@ -296,7 +307,11 @@ class ApprovalService:
             row = self._load(conn, application_id)
             self._readable(principal, row)
             allowed = []
-            if self._can_review(principal, row) and not self._expired(row, aware(self.clock())):
+            if (
+                self._can_review(principal, row)
+                and not self._expired(row, aware(self.clock()))
+                and not self._already_reviewed(conn, principal, row)
+            ):
                 allowed.extend(("APPROVE", "REJECT"))
             if self._can_revoke(principal, row, aware(self.clock())):
                 allowed.append("REVOKE")
@@ -385,13 +400,7 @@ class ApprovalService:
                 raise ServiceError(409, "INVALID_STATE", "申请已不能审批")
             if not self._can_review(principal, row):
                 raise ServiceError(403, "WRONG_REVIEWER", "无权处理当前节点")
-            if (
-                row["rules"].get("campus_policy")
-                and conn.execute(
-                    "SELECT 1 FROM c_decisions WHERE application_id=%s AND actor_id=%s",
-                    (row["id"], principal.subject_id),
-                ).fetchone()
-            ):
+            if self._already_reviewed(conn, principal, row):
                 raise ServiceError(403, "ALREADY_REVIEWED", "同一人不能审批两级")
             now = aware(self.clock())
             if self._expired(row, now):
