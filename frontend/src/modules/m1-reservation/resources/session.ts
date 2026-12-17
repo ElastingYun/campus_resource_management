@@ -71,6 +71,7 @@ export function createResourceSession(
       savedKind: null as "room" | "seat" | null,
       pendingTarget: "",
     });
+    let original = { ...state.draft };
     const pending = () => state.saving || state.uncertain;
     return {
       state,
@@ -103,6 +104,7 @@ export function createResourceSession(
           open_time: item && "open_time" in item ? item.open_time.slice(0, 5) : "08:00",
           close_time: item && "close_time" in item ? item.close_time.slice(0, 5) : "22:00",
         };
+        original = { ...state.draft };
         return true;
       },
       closeEditor() {
@@ -140,12 +142,17 @@ export function createResourceSession(
         state.pendingTarget = `${form.kind === "room" ? "教室" : "座位"} ${code}${form.id ? `（ID ${form.id}）` : "（新增）"}${form.kind === "seat" ? `，所属教室 ${form.roomId}` : ""}`;
         try {
           let result: Room | Seat;
+          const availability = mode === "live" && draft.enabled !== original.enabled
+            ? { enabled: draft.enabled } : {};
           if (form.kind === "room") {
             const data = { code, name, location };
-            const configuration = gateway.mode === "live" ? {
-              enabled: draft.enabled, access_scope: draft.access_scope,
-              ...(draft.access_scope === "department" ? { department_id: draft.department_id.trim() } : {}),
-              open_time: draft.open_time, close_time: draft.close_time,
+            const configuration = mode === "live" ? {
+              ...availability,
+              ...(draft.access_scope !== original.access_scope ? { access_scope: draft.access_scope } : {}),
+              ...(draft.access_scope === "department" && draft.department_id.trim() !== original.department_id
+                ? { department_id: draft.department_id.trim() } : {}),
+              ...(draft.open_time !== original.open_time ? { open_time: draft.open_time } : {}),
+              ...(draft.close_time !== original.close_time ? { close_time: draft.close_time } : {}),
             } : {};
             result = form.id
               ? await gateway.updateRoom(form.id, { ...data, ...configuration }, form.revision!)
@@ -155,7 +162,7 @@ export function createResourceSession(
           } else {
             const data = { code, outlet_type: draft.outlet_type };
             result = form.id
-              ? await gateway.updateSeat(form.id, gateway.mode === "live" ? { ...data, enabled: draft.enabled } : data, form.revision!)
+              ? await gateway.updateSeat(form.id, { ...data, ...availability }, form.revision!)
               : await gateway.createSeat(form.roomId!, data);
           }
           if (
