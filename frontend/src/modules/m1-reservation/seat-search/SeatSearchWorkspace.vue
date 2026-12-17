@@ -182,11 +182,19 @@ async function revealBooking() {
   title?.scrollIntoView?.({ block: "start" });
 }
 function rebook(item: ReservationReceipt) {
-  if (booking.value.active) return;
+  if (booking.value.active && !booking.value.close()) {
+    void revealBooking();
+    return;
+  }
   rebookTarget.value = item;
+  query.outlet = "";
   query.roomId = item.roomId;
   tab.value = "search";
   invalidate();
+}
+function discardStaleReceipt(id: string) {
+  if (booking.value.visibleReceipt?.id === id && booking.value.close())
+    invalidate();
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (pending.value) {
@@ -420,6 +428,7 @@ onUnmounted(() => {
       :checkin-session="checkinSession"
       :business-time-zone="gateway.businessTimeZone ?? undefined"
       @rebook="rebook"
+      @reservation-changed="discardStaleReceipt"
     />
     <OperationsWorkspace
       v-if="tab === 'operations'"
