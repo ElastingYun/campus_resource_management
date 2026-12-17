@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { departmentName } from "../../shared/departments";
 import M2Workspace from "./M2Workspace.vue";
 import type { CSession } from "./c-session";
 import type { createCGateway } from "./c-gateway";
@@ -7,6 +8,8 @@ import { GatewayMessage } from "./models";
 const props = defineProps<{
   session: CSession;
   gateway: ReturnType<typeof createCGateway>;
+  platformLogin?: boolean;
+  loginAudience?: "student" | "admin";
 }>();
 const identity = computed(() => props.session.state.value?.identity);
 const username = ref(""),
@@ -42,18 +45,26 @@ async function logout() {
   <template v-if="identity"
     ><div class="session-bar">
       <span
-        >当前院系：{{ identity.department_id }} · 账号
+        >当前院系：{{ departmentName(identity.department_id) }} · 账号
         {{ identity.subject_id.slice(0, 8) }}…</span
-      ><button :disabled="busy" @click="logout">退出登录</button>
+      >
+      <slot name="navigation" />
+      <button :disabled="busy" @click="logout">退出登录</button>
     </div>
-    <M2Workspace :key="identity.subject_id" :gateway="gateway"
-  /></template>
+    <slot :identity="identity">
+      <M2Workspace :key="identity.subject_id" :gateway="gateway" />
+    </slot>
+  </template>
   <main v-else class="sign-in">
-    <a href="#">← 平台首页</a>
+    <a href="#">{{ platformLogin ? "← 返回身份选择" : "← 平台首页" }}</a>
     <section class="login-card">
-      <p>整教室申请与审批</p>
-      <h1>登录申请工作台</h1>
-      <p>使用由管理员配置的账号。登录后仅展示服务端授权的数据和操作。</p>
+      <p>校园资源服务平台</p>
+      <h1>{{ loginAudience === "student" ? "学生登录"
+        : loginAudience === "admin" ? "管理员登录"
+          : platformLogin ? "登录校园资源平台" : "登录申请工作台" }}</h1>
+      <p>{{ loginAudience === "student" ? "使用学生账号预约自习座位。"
+        : loginAudience === "admin" ? "使用管理员账号管理教室和维修工单。"
+          : "使用由管理员配置的账号登录。" }}</p>
       <p v-if="session.notice.value" role="status">
         {{ session.notice.value }}
       </p>
@@ -79,7 +90,7 @@ async function logout() {
         </button>
       </form>
       <p class="session-hint">会话仅保存在本页内存中，刷新后需要重新登录。</p>
-      <a href="#m2-prototype">查看合成数据交互原型 →</a>
+      <a v-if="!platformLogin" href="#m2-prototype">查看合成数据交互原型 →</a>
     </section>
   </main>
 </template>
@@ -96,6 +107,11 @@ async function logout() {
 .session-bar button {
   padding: 6px 12px;
   font-size: 13px;
+}
+.session-bar :slotted(nav) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem 1rem;
 }
 .sign-in {
   max-width: 560px;

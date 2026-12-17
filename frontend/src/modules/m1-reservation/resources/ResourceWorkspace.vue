@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { departments, roomCategory } from "../../../shared/departments";
 import { ResourceMessage } from "./models";
 import { createResourceSession } from "./session";
 import type { ResourceSession } from "./session";
@@ -10,6 +11,7 @@ const props = defineProps<{
   gateway: ResourceGateway;
   allowManage?: boolean;
   resourceSession?: ResourceSession;
+  standardRoomNames?: boolean;
 }>();
 const emit = defineEmits<{ resourcePending: [pending: boolean] }>();
 const retained =
@@ -164,7 +166,7 @@ async function save() {
   )
     return;
   if (flow.state.savedKind === "room") {
-    roomSearch.value = flow.state.result.code;
+    roomSearch.value = "name" in flow.state.result ? flow.state.result.name : flow.state.result.code;
     await loadRooms(true);
   } else await loadSeats(true);
 }
@@ -261,8 +263,11 @@ onUnmounted(() => {
         >查看交互演示</a
       >
     </p>
-    <p class="hint">
-      启用状态仅为基础配置，不代表某个时段可以预约。此处暂不提供停用、删除或开放规则修改。
+    <p v-if="gateway.mode === 'live'" class="hint">
+      在教室或座位的编辑页勾选「上架」可开放后续预约，取消勾选可停用。时段可用性由预约、审批和维修状态决定。
+    </p>
+    <p v-else-if="gateway.mode === 'prototype'" class="hint">
+      演示中的启用状态不代表某个时段可以预约。
     </p>
     <p v-if="uncertain" class="banner" role="alert">
       原资源操作仍待核对：{{
@@ -280,16 +285,16 @@ onUnmounted(() => {
         }}{{ form.kind === "room" ? "教室" : "座位" }}
       </h2>
       <p v-if="form.kind === 'seat'" class="hint">
-        所属教室稳定ID：{{ form.roomId }}；保存目标在打开表单时确定。
+        所属教室：{{ selected?.name }}
       </p>
       <p v-if="!canEditForm" class="hint" role="status">
         新建教室权限已变化，草稿已保留。请取消或确认权限后再保存。
       </p>
       <form @submit.prevent="save">
-        <label for="resource-code">{{
+        <label v-if="form.kind === 'seat' || !standardRoomNames" for="resource-code">{{
           form.kind === "room" ? "教室编号" : "座位编号"
         }}</label>
-        <input
+        <input v-if="form.kind === 'seat' || !standardRoomNames"
           id="resource-code"
           v-model="draft.code"
           required
@@ -304,6 +309,7 @@ onUnmounted(() => {
             v-model="draft.name"
             required
             maxlength="100"
+            placeholder="例如 A301、B206 或 CS301"
             :disabled="saving || uncertain || !canEditForm"
           />
           <label for="room-location">位置</label
@@ -327,6 +333,24 @@ onUnmounted(() => {
             <option value="rail">导轨插座</option>
           </select>
         </template>
+        <fieldset v-if="gateway.mode === 'live' && (form.id || (standardRoomNames && form.kind === 'room'))" :disabled="saving || uncertain || !canEditForm">
+          <legend>使用配置</legend>
+          <label v-if="form.id"><input v-model="draft.enabled" type="checkbox" />{{ form.kind === "room" ? "上架教室" : "上架座位" }}</label>
+          <template v-if="form.kind === 'room'">
+            <label v-if="form.id">开放时间 <input v-model="draft.open_time" type="time" required /></label>
+            <label v-if="form.id">关闭时间 <input v-model="draft.close_time" type="time" required /></label>
+            <label>准入范围 <select v-model="draft.access_scope">
+              <option value="campus">普通教室 · 全校可预约</option>
+              <option value="department">院系专用自习室</option>
+            </select></label>
+            <label v-if="draft.access_scope === 'department'">院系编号
+              <input v-model="draft.department_id" maxlength="64" list="room-departments" required />
+              <datalist id="room-departments">
+                <option v-for="(label, id) in departments" :key="id" :value="id">{{ label }}</option>
+              </datalist>
+            </label>
+          </template>
+        </fieldset>
         <p v-if="saveError" role="alert">{{ saveError }}</p>
         <div class="actions">
           <button type="submit" :disabled="saving || uncertain || !canEditForm">
@@ -373,9 +397,9 @@ onUnmounted(() => {
               :disabled="saving || !!form"
               @click="selectRoom(room)"
             >
-              <span class="room-code">{{ room.code }}</span
-              ><strong>{{ room.name }}</strong
+              <strong>{{ room.name }}</strong
               ><span>{{ room.location || "位置未填写" }}</span>
+              <span class="room-scope">{{ roomCategory(room.access_scope, room.department_id) }}</span>
             </button>
           </li>
         </ul>
@@ -400,7 +424,6 @@ onUnmounted(() => {
         <template v-if="selected">
           <div class="section-heading">
             <div>
-              <p class="eyebrow">{{ selected.code }}</p>
               <h2 id="seat-list-title">{{ selected.name }}</h2>
             </div>
             <button
@@ -423,7 +446,7 @@ onUnmounted(() => {
             <div>
               <dt>开放范围</dt>
               <dd>
-                {{ selected.access_scope === "campus" ? "全校" : "所属院系" }}
+                {{ roomCategory(selected.access_scope, selected.department_id) }}
               </dd>
             </div>
             <div>

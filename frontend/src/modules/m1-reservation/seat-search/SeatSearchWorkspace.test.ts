@@ -64,16 +64,31 @@ describe("B student seat search", () => {
     expect(wrapper.findAll(".seat-card")).toHaveLength(2);
     expect(wrapper.get(".result-heading").text()).toContain("14:00");
   });
-  it("builds room filters only after a query and filters within returned rooms", async () => {
+  it("loads room options before searching and keeps them when filtered results are empty", async () => {
     const { wrapper, gateway } = await setup();
-    expect(wrapper.findAll("#search-room option")).toHaveLength(1);
-    await submit(wrapper);
     expect(wrapper.findAll("#search-room option")).toHaveLength(3);
     const search = vi.spyOn(gateway, "search");
+    expect(wrapper.find(".search-results").exists()).toBe(false);
     await wrapper.get("#search-room").setValue("2");
     await submit(wrapper);
     expect(search.mock.calls[0]?.[0].roomId).toBe("2");
     expect(wrapper.findAll(".seat-card")).toHaveLength(2);
+    await wrapper.get('input[type="checkbox"]').setValue(true);
+    await submit(wrapper);
+    expect(wrapper.findAll(".seat-card")).toHaveLength(0);
+    expect(wrapper.findAll("#search-room option")).toHaveLength(3);
+  });
+  it("recovers the room list automatically without adding a retry button", async () => {
+    const gateway: SeatSearchGateway = { ...createPrototypeSeatSearchGateway(), mode: "live" };
+    gateway.loadRooms = vi.fn(gateway.loadRooms).mockRejectedValueOnce(new Error("network"));
+    const { wrapper } = await setup(gateway);
+    expect(wrapper.get("#search-room option").text()).toBe("教室列表暂不可用");
+    expect(wrapper.get("#search-room").attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).not.toContain("重试读取教室");
+    window.dispatchEvent(new Event("focus"));
+    await flushPromises();
+    expect(wrapper.findAll("#search-room option")).toHaveLength(3);
+    expect(wrapper.get("#search-room").attributes("disabled")).toBeUndefined();
   });
   it("clears the previous snapshot as soon as conditions change", async () => {
     const { wrapper } = await setup();
@@ -145,7 +160,7 @@ describe("B student seat search", () => {
     expect(wrapper.get('[role="alert"]').text()).toContain("暂时不可用");
     expect(wrapper.text()).not.toContain("secret database diagnostic");
     expect(wrapper.find(".search-results").exists()).toBe(false);
-    expect(wrapper.findAll("#search-room option")).toHaveLength(1);
+    expect(wrapper.findAll("#search-room option")).toHaveLength(3);
   });
   it("ignores an old response even if the transport does not honour abort", async () => {
     const gateway = createPrototypeSeatSearchGateway();

@@ -70,13 +70,15 @@ def _claim_booked(session: Session, *conditions) -> list[Reservation]:
     return list(session.scalars(query))
 
 
-def _blocked_by_restriction(session: Session, reservation: Reservation) -> list[dict[str, str]]:
+def _blocked_by_restriction(
+    session: Session, reservation: Reservation, no_show_minutes: int
+) -> list[dict[str, str]]:
     """Restrictions in force on this seat at any time since the reservation started."""
     in_force = repository.restrictions_in_effect(
         session,
         [reservation.room_id],
         reservation.start_at,
-        reservation.end_at,
+        min(reservation.end_at, reservation.start_at + timedelta(minutes=no_show_minutes)),
         since=reservation.start_at,
     )
     return [
@@ -89,7 +91,7 @@ def _blocked_by_restriction(session: Session, reservation: Reservation) -> list[
 def _no_shows(session: Session, now: datetime, settings: M1Settings, report: JobReport) -> None:
     deadline = now - timedelta(minutes=settings.no_show_minutes)
     for reservation in _claim_booked(session, Reservation.start_at <= deadline):
-        sources = _blocked_by_restriction(session, reservation)
+        sources = _blocked_by_restriction(session, reservation, settings.no_show_minutes)
         if sources:
             # PROVISIONAL (pending team decision): the student could not use a
             # room under repair or taken by an approved booking, so release the

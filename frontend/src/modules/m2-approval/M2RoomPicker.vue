@@ -57,7 +57,7 @@ onUnmounted(() => {
         v-model="query"
         maxlength="100"
         :disabled="disabled"
-        placeholder="教室编号、名称或位置"
+        placeholder="教室名称或位置"
         @keydown.enter.prevent="load(0, query.trim())"
       /><button
         type="button"
@@ -81,7 +81,7 @@ onUnmounted(() => {
     >
       <option value="">请选择本页教室</option>
       <option v-for="room in page?.items" :key="room.id" :value="room.id">
-        {{ room.code }} · {{ room.name }} · {{ room.location }}
+        {{ room.name }} · {{ room.location }}
       </option>
     </select>
     <nav v-if="page" aria-label="教室目录分页">

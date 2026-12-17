@@ -2,6 +2,7 @@ import { isInstant } from "../booking/models";
 export interface UsageRoom {
   id: string;
   code: string;
+  name?: string;
   seats: number;
   reservations: {
     booked: number;
@@ -38,10 +39,20 @@ export interface RoomCode {
   code: string;
   validUntil: string;
 }
+export interface OperationsRoom {
+  id: string;
+  name: string;
+}
+export interface OperationsSeat {
+  id: string;
+  code: string;
+}
 export interface OperationsGateway {
   mode: "prototype" | "live" | "unconfigured";
   currentActorId(): string | null;
   capabilities(): { operations: boolean; roomCode: boolean };
+  rooms(actorId: string, signal?: AbortSignal): Promise<OperationsRoom[]>;
+  seats(roomId: string, actorId: string, signal?: AbortSignal): Promise<OperationsSeat[]>;
   usage(
     date: string,
     actorId: string,

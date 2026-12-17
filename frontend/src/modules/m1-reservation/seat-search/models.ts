@@ -22,6 +22,13 @@ export interface SearchSettings {
   maxHours: number;
   bookingHorizonDays: number;
 }
+export interface SearchRoom {
+  id: string;
+  code: string;
+  name: string;
+  scope?: "campus" | "department";
+  department?: string | null;
+}
 export interface SeatQuery {
   date: string;
   hour: number;
@@ -36,6 +43,8 @@ export interface SearchSeat {
   roomId: string;
   roomCode: string;
   roomName: string;
+  roomScope?: "campus" | "department";
+  roomDepartment?: string | null;
   outlet: Outlet;
   status: "available" | "unavailable" | "unknown";
   reasons: string[];
@@ -50,6 +59,7 @@ export interface SeatSearchGateway {
   mode: "prototype" | "unconfigured" | "live";
   businessTimeZone: string | null;
   loadSettings(signal?: AbortSignal): Promise<SearchSettings>;
+  loadRooms(signal?: AbortSignal): Promise<SearchRoom[]>;
   search(query: SeatQuery, signal?: AbortSignal): Promise<SearchResult>;
 }
 export class SearchError extends Error {}

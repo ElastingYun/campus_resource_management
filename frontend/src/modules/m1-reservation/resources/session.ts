@@ -57,6 +57,11 @@ export function createResourceSession(
         name: "",
         location: "",
         outlet_type: "none" as OutletType,
+        enabled: true,
+        access_scope: "campus" as Room["access_scope"],
+        department_id: "",
+        open_time: "08:00",
+        close_time: "22:00",
       },
       notice: "",
       saveError: "",
@@ -92,6 +97,11 @@ export function createResourceSession(
           location: item && "location" in item ? item.location : "",
           outlet_type:
             item && "outlet_type" in item ? item.outlet_type : "none",
+          enabled: item?.enabled ?? true,
+          access_scope: item && "access_scope" in item ? item.access_scope : "campus",
+          department_id: item && "department_id" in item ? item.department_id ?? "" : "",
+          open_time: item && "open_time" in item ? item.open_time.slice(0, 5) : "08:00",
+          close_time: item && "close_time" in item ? item.close_time.slice(0, 5) : "22:00",
         };
         return true;
       },
@@ -113,8 +123,8 @@ export function createResourceSession(
           return;
         const form = Object.freeze({ ...state.form }),
           draft = Object.freeze({ ...state.draft });
-        const code = draft.code.trim(),
-          name = draft.name.trim(),
+        const name = draft.name.trim(),
+          code = draft.code.trim() || (gateway.mode === "live" && form.kind === "room" && !form.id ? name : ""),
           location = draft.location.trim();
         if (
           !code ||
@@ -132,13 +142,20 @@ export function createResourceSession(
           let result: Room | Seat;
           if (form.kind === "room") {
             const data = { code, name, location };
+            const configuration = gateway.mode === "live" ? {
+              enabled: draft.enabled, access_scope: draft.access_scope,
+              ...(draft.access_scope === "department" ? { department_id: draft.department_id.trim() } : {}),
+              open_time: draft.open_time, close_time: draft.close_time,
+            } : {};
             result = form.id
-              ? await gateway.updateRoom(form.id, data, form.revision!)
-              : await gateway.createRoom(data);
+              ? await gateway.updateRoom(form.id, { ...data, ...configuration }, form.revision!)
+              : await gateway.createRoom(draft.access_scope === "department" && gateway.mode === "live"
+                ? { ...data, access_scope: "department", department_id: draft.department_id.trim() }
+                : data);
           } else {
             const data = { code, outlet_type: draft.outlet_type };
             result = form.id
-              ? await gateway.updateSeat(form.id, data, form.revision!)
+              ? await gateway.updateSeat(form.id, gateway.mode === "live" ? { ...data, enabled: draft.enabled } : data, form.revision!)
               : await gateway.createSeat(form.roomId!, data);
           }
           if (

@@ -1,4 +1,10 @@
-from app.modules.m1_reservation.identity import PERM_OPS_VIEW, PERM_SETTINGS_MANAGE
+from app.modules.m1_reservation.identity import (
+    PERM_CHECKIN_CODE_VIEW,
+    PERM_OPS_VIEW,
+    PERM_SETTINGS_MANAGE,
+    CurrentUser,
+    get_current_user,
+)
 from tests.m1.conftest import auth, local
 from tests.m1.test_checkin import _check_in, _code
 from tests.m1.test_jobs import run
@@ -47,6 +53,23 @@ def test_ops_views_require_ops_permission(client, clock, seeded):
         ).status_code
         == 403
     )
+
+
+def test_operations_catalog_uses_room_names_and_scoped_seat_codes(app, client, seeded):
+    rooms = "/api/v1/m1/ops/rooms"
+    library_id = seeded["rooms"]["LIB-101"]
+    seat_path = f"{rooms}/{library_id}/seats"
+    assert client.get(rooms, headers=auth()).status_code == 403
+    user = CurrentUser("staff", None, frozenset({PERM_CHECKIN_CODE_VIEW}), frozenset({library_id}))
+    app.dependency_overrides[get_current_user] = lambda: user
+    assert client.get(rooms).json() == [{"id": library_id, "name": "图书馆一楼自习室"}]
+    assert client.get(seat_path).status_code == 403
+    user = CurrentUser("staff", None, frozenset({PERM_OPS_VIEW}), frozenset({library_id}))
+    assert client.get(f"{rooms}/{seeded['rooms']['A-201']}/seats").status_code == 403
+    assert client.get(seat_path).json()[0] == {
+        "id": seeded["seats"]["LIB-101-01"],
+        "code": "LIB-101-01",
+    }
 
 
 def test_seat_trail_shows_sources_and_hides_students(client, clock, seeded):

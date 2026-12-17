@@ -28,9 +28,13 @@ class CurrentUser:
     id: str
     department_id: str | None
     permissions: frozenset[str]
+    room_ids: frozenset[int] | None = None
 
     def has(self, permission: str) -> bool:
         return permission in self.permissions
+
+    def covers(self, room_id: int) -> bool:
+        return self.room_ids is None or room_id in self.room_ids
 
 
 def get_current_user(request: Request) -> CurrentUser:

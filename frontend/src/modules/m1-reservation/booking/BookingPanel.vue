@@ -44,7 +44,7 @@ function close() {
     <p v-if="prototype" class="demo-note">
       合成预约演示 · 数据仅保存在页面内存，刷新清空
     </p>
-    <h2 id="booking-title">{{ titles[flow.state.phase] }}</h2>
+    <h2 id="booking-title" tabindex="-1">{{ titles[flow.state.phase] }}</h2>
     <template v-if="flow.actorMatches && flow.state.selection">
       <dl>
         <div>
@@ -77,7 +77,10 @@ function close() {
       >
         {{ prototype ? "合成预约" : "预约" }} #{{ receipt.id }} ·
         {{ reservationLabels[receipt.status] }}
-        <span>{{
+        <span v-if="receipt.status === 'booked' && !prototype">
+          到达教室后，打开「我的预约与签到」，输入现场屏幕上的签到码。
+        </span>
+        <span v-else>{{
           receipt.status === "booked" || receipt.status === "checked_in"
             ? "预约状态已核对。"
             : "已找到原预约，请以当前状态为准。"

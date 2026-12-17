@@ -41,11 +41,17 @@ export interface ApplicationDraft {
 }
 export type ReviewAction = "APPROVE" | "REJECT" | "REVOKE";
 export interface ApplicationDetails extends ApplicationView {
+  maintenanceBlocked?: boolean | null;
   version: number;
+  createdAt: string;
+  reviewStatus: string;
+  stepIndex: number;
+  revoked: boolean;
   allowedActions: ReviewAction[];
   history: {
     id: string;
-    decision: string;
+    stepIndex: number;
+    decision: "APPROVE" | "REJECT";
     actorId: string;
     comment: string;
     occurredAt: string;
@@ -98,7 +104,7 @@ export interface M2Gateway {
     comment: string,
     version: number,
   ): Promise<ApplicationView>;
-  revoke?(id: string, version: number): Promise<ApplicationView>;
+  revoke?(id: string, version: number, reason?: string): Promise<ApplicationView>;
   pending?(): { label: string } | undefined;
   recover?(): Promise<ApplicationView>;
   simulateDecision?(

@@ -22,12 +22,12 @@ export function createPrototypeSeatSearchGateway(): SeatSearchGateway {
     outlet,
   });
   const seats = [
-    example("1", "1", "A101", "示例自习室 A101", "available", [], "fixed"),
+    example("1", "1", "A101", "A101", "available", [], "fixed"),
     example(
       "2",
       "1",
       "A101",
-      "示例自习室 A101",
+      "A101",
       "unavailable",
       ["reserved"],
       "none",
@@ -36,7 +36,7 @@ export function createPrototypeSeatSearchGateway(): SeatSearchGateway {
       "3",
       "2",
       "B202",
-      "示例自习室 B202",
+      "B202",
       "unavailable",
       ["m2_approval", "m3_repair"],
       "rail",
@@ -45,17 +45,23 @@ export function createPrototypeSeatSearchGateway(): SeatSearchGateway {
       "4",
       "2",
       "B202",
-      "示例自习室 B202",
+      "B202",
       "unknown",
       ["future_status"],
       "fixed",
     ),
   ];
+  const rooms = [...new Map(seats.map(({ roomId, roomCode, roomName }) => [
+    roomId, { id: roomId, code: roomCode, name: roomName },
+  ])).values()];
   return {
     mode: "prototype",
     businessTimeZone: "Asia/Shanghai",
     async loadSettings() {
       return { ...settings };
+    },
+    async loadRooms() {
+      return rooms.map((room) => ({ ...room }));
     },
     async search(query) {
       if (!validQuery(query, settings))

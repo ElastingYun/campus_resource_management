@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import M2RoomPicker from "./M2RoomPicker.vue";
-import M2IntegrationProgress from "./M2IntegrationProgress.vue";
+import M2ApplicationTimeline from "./M2ApplicationTimeline.vue";
 import { GatewayMessage } from "./models";
 import type {
   ApplicationDetails,
@@ -110,7 +110,6 @@ async function refreshDetail() {
     request = ++detailRequest;
   detail.value = undefined;
   detailError.value = "";
-  comment.value = "";
   if (!id || !props.gateway.detail) {
     detailLoading.value = false;
     return;
@@ -121,12 +120,16 @@ async function refreshDetail() {
     if (request === detailRequest && selected.value?.id === id)
       detail.value = value;
   } catch (cause) {
-    if (request === detailRequest) detailError.value = messageFor(cause);
+    if (request === detailRequest && selected.value?.id === id)
+      detailError.value = messageFor(cause);
   } finally {
     if (request === detailRequest) detailLoading.value = false;
   }
 }
-watch([() => selected.value?.id, () => selected.value?.version], refreshDetail);
+watch([() => selected.value?.id, () => selected.value?.version], () => {
+  comment.value = "";
+  void refreshDetail();
+});
 function acceptRecord(record: ApplicationView) {
   applications.value = [
     record,
@@ -213,7 +216,7 @@ async function act(action: "APPROVE" | "REJECT" | "REVOKE") {
   try {
     const record =
       action === "REVOKE"
-        ? await props.gateway.revoke!(current.id, current.version)
+        ? await props.gateway.revoke!(current.id, current.version, comment.value)
         : await props.gateway.decide!(
             current.id,
             action,
@@ -263,14 +266,19 @@ async function paginate(direction: -1 | 1) {
   search.value = "";
   await reload();
 }
+const businessTime = new Intl.DateTimeFormat("zh-CN", {
+  dateStyle: "short",
+  timeStyle: "short",
+  timeZone: "Asia/Shanghai",
+});
 const formatTime = (value: string) =>
   prototype.value
     ? value.replace("T", " ")
-    : new Intl.DateTimeFormat("zh-CN", {
-        dateStyle: "short",
-        timeStyle: "short",
-      }).format(new Date(value));
+    : businessTime.format(new Date(value));
 onMounted(reload);
+onUnmounted(() => {
+  detailRequest++;
+});
 </script>
 
 <template>
@@ -504,37 +512,35 @@ onMounted(reload);
                     shown.statusLabel
                   }}</span>
                 </dd>
-                <template v-if="shown.reviewLabel"
-                  ><dt>审批结果</dt>
-                  <dd>{{ shown.reviewLabel }}</dd>
-                  <dt>占用状态</dt>
-                  <dd>{{ shown.integrationLabel }}</dd>
-                  <dt>占用生效</dt>
-                  <dd>
-                    {{ shown.effective ? "服务端已确认生效" : "尚未确认生效" }}
-                  </dd>
-                  <dt>当前进度</dt>
-                  <dd>{{ shown.stepLabel }}</dd></template
-                >
               </dl>
-              <p v-if="detailLoading" role="status">正在核对允许操作与历史…</p>
-              <p v-if="detailError" role="alert">{{ detailError }}</p>
-              <M2IntegrationProgress
-                v-if="detail && live && gateway.integration"
-                :application="detail"
+              <p v-if="detail?.effective && detail.maintenanceBlocked" role="status">
+                申请占用保留。教室正在维修，解除下架前无法使用。
+              </p>
+              <p v-else-if="detail?.effective && detail.maintenanceBlocked === null" role="status">
+                暂时无法确认教室维修状态。
+              </p>
+              <M2ApplicationTimeline
+                v-if="live && gateway.detail"
+                :key="shown.id"
+                :application="detail?.id === shown.id ? detail : undefined"
+                :loading="detailLoading"
+                :error="detailError"
+                :writing="writing"
                 :load-progress="gateway.integration"
+                :format-time="formatTime"
+                @refresh="refreshDetail"
               />
               <section v-if="detail && live" aria-label="服务端允许操作">
                 <label
                   v-if="
-                    detail.allowedActions.some((action) => action !== 'REVOKE')
+                    detail.allowedActions.length
                   "
                   for="m2-comment"
-                  >审批意见</label
+                  >审批意见或撤销理由</label
                 >
                 <textarea
                   v-if="
-                    detail.allowedActions.some((action) => action !== 'REVOKE')
+                    detail.allowedActions.length
                   "
                   id="m2-comment"
                   v-model="comment"
@@ -563,20 +569,8 @@ onMounted(reload);
                 <p v-if="!detail.allowedActions.length" class="muted">
                   当前没有服务端允许的操作。
                 </p>
-                <h4>处理历史</h4>
-                <p v-if="!detail.history.length" class="muted">
-                  暂无节点决定。
-                </p>
-                <ol>
-                  <li v-for="entry in detail.history" :key="entry.id">
-                    {{ formatTime(entry.occurredAt) }} ·
-                    {{ entry.decision === "APPROVE" ? "通过节点" : "驳回" }}
-                    <p>处理人 {{ entry.actorId }}</p>
-                    <p>{{ entry.comment }}</p>
-                  </li>
-                </ol>
               </section>
-              <p class="detail-note">{{ shown.note }}</p>
+              <p v-if="!live" class="detail-note">{{ shown.note }}</p>
               <div
                 v-if="page === 'review' && prototype"
                 class="decision-actions"

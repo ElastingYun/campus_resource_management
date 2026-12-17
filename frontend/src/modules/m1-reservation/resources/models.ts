@@ -30,6 +30,8 @@ export interface RoomDraft {
   code: string;
   name: string;
   location: string;
+  access_scope?: Room["access_scope"];
+  department_id?: Room["department_id"];
 }
 export interface SeatDraft {
   code: string;
@@ -52,9 +54,9 @@ export interface ResourceGateway {
     signal?: AbortSignal,
   ): Promise<Page<Seat>>;
   createRoom(draft: RoomDraft): Promise<Room>;
-  updateRoom(id: string, draft: RoomDraft, revision: string): Promise<Room>;
+  updateRoom(id: string, draft: RoomDraft & Partial<Pick<Room, "open_time" | "close_time" | "access_scope" | "department_id" | "enabled">>, revision: string): Promise<Room>;
   createSeat(roomId: string, draft: SeatDraft): Promise<Seat>;
-  updateSeat(id: string, draft: SeatDraft, revision: string): Promise<Seat>;
+  updateSeat(id: string, draft: SeatDraft & Partial<Pick<Seat, "enabled">>, revision: string): Promise<Seat>;
 }
 export class ResourceMessage extends Error {
   constructor(

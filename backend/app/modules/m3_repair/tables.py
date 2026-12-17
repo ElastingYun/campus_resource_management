@@ -10,7 +10,9 @@ from sqlalchemy import (
     Integer,
     String,
     Table,
+    Text,
     UniqueConstraint,
+    text,
 )
 
 from app.database import Base
@@ -51,4 +53,35 @@ ticket_events = Table(
     Column("occurred_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("ticket_id", "operation_id", name="uq_m3_ticket_event_operation"),
     Index("ix_m3_ticket_events_ticket_version", "ticket_id", "version"),
+)
+
+ticket_workflow = Table(
+    "m3_ticket_workflow",
+    Base.metadata,
+    Column("ticket_id", String(36), ForeignKey("m3_tickets.id"), primary_key=True),
+    Column("restriction_started_at", DateTime(timezone=True)),
+    Column("release_state", String(16)),
+    Column("release_attempts", Integer, nullable=False, server_default="0"),
+    Column("release_due", DateTime(timezone=True)),
+    Column("work_note", Text),
+    Column("review_note", Text),
+    Column("accepted_at", DateTime(timezone=True)),
+    Column("rating", Integer),
+    Column("rating_comment", Text),
+    Index(
+        "ix_m3_pending_release_due",
+        "release_due",
+        "ticket_id",
+        postgresql_where=text("release_state = 'PENDING'"),
+    ),
+)
+
+ticket_escalations = Table(
+    "m3_ticket_escalations",
+    Base.metadata,
+    Column("stage_id", String(36), primary_key=True),
+    Column("ticket_id", String(36), ForeignKey("m3_tickets.id"), nullable=False),
+    Column("stage", String(32), nullable=False),
+    Column("occurred_at", DateTime(timezone=True), nullable=False),
+    Index("ix_m3_ticket_escalations_ticket", "ticket_id", "occurred_at"),
 )

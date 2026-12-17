@@ -10,7 +10,7 @@ export function createPrototypeResourceGateway(): ResourceGateway {
     {
       id: "1",
       code: "DEMO-A101",
-      name: "示例自习室 A101",
+      name: "A101",
       location: "示例教学楼 · 一层",
       access_scope: "campus",
       department_id: null,
@@ -22,10 +22,10 @@ export function createPrototypeResourceGateway(): ResourceGateway {
     {
       id: "2",
       code: "DEMO-B201",
-      name: "示例研讨室 B201",
+      name: "CS201",
       location: "示例教学楼 · 二层",
       access_scope: "department",
-      department_id: "DEMO-DEPT",
+      department_id: "cs",
       open_time: "09:00:00",
       close_time: "21:00:00",
       enabled: true,

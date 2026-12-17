@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { roomCategory } from "../../../shared/departments";
 import BookingPanel from "../booking/BookingPanel.vue";
 import { createBookingFlow } from "../booking/flow";
 import { createUnconfiguredBookingGateway } from "../booking/gateway";
@@ -27,23 +28,28 @@ import {
 } from "./models";
 import type {
   SearchResult,
+  SearchRoom,
   SearchSettings,
   SearchSeat,
   SeatQuery,
   SeatSearchGateway,
 } from "./models";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   gateway: SeatSearchGateway;
   bookingGateway?: BookingGateway;
   bookingSession?: BookingSession;
   recordsGateway?: RecordsGateway;
   checkinSession?: CheckinSession;
   operationsGateway?: OperationsGateway;
-}>();
+  operationsOnly?: boolean;
+  showOperations?: boolean;
+  showResourceLink?: boolean;
+}>(), { showOperations: true, showResourceLink: true });
 const emit = defineEmits<{ bookingPending: [pending: boolean] }>();
 const demoReceipts = new Map<string, ReservationReceipt>();
-const tab = ref("search");
+const tab = ref(props.operationsOnly ? "operations" : "search");
+const rebookTarget = ref<ReservationReceipt>();
 const operationsGateway =
   props.operationsGateway?.mode === props.gateway.mode
     ? props.operationsGateway
@@ -97,17 +103,25 @@ watch(
   { immediate: true, flush: "sync" },
 );
 const leavingWarning = ref(false);
+const bookingLocation = ref<HTMLElement>();
 const canBook = computed(
   () =>
     bookingMode !== "unconfigured" &&
     (!retainedSession || retainedSession.current !== null),
 );
+const canChoose = computed(() => canBook.value &&
+  (!booking.value.active || booking.value.state.phase === "confirming"));
 const settings = ref<SearchSettings>();
 const loadingSettings = ref(false),
   searching = ref(false),
   error = ref("");
 const result = ref<SearchResult>();
-const rooms = ref<{ id: string; label: string }[]>([]);
+const rooms = ref<SearchRoom[]>();
+const roomListUnavailable = ref(false);
+const allRoomsLabel = computed(() => {
+  if (rooms.value) return rooms.value.length ? "全部教室" : "暂无开放教室";
+  return roomListUnavailable.value ? "教室列表暂不可用" : "正在加载教室…";
+});
 const query = reactive<SeatQuery>({
   date: props.gateway.businessTimeZone
     ? businessDate(
@@ -123,8 +137,10 @@ const query = reactive<SeatQuery>({
 });
 let generation = 0,
   settingsGeneration = 0;
+let refreshTimer: ReturnType<typeof setInterval> | undefined;
 let searchController: AbortController | undefined,
-  settingsController: AbortController | undefined;
+  settingsController: AbortController | undefined,
+  roomController: AbortController | undefined;
 const disabled = computed(
   () =>
     props.gateway.mode === "unconfigured" ||
@@ -146,14 +162,31 @@ function invalidate() {
   error.value = "";
 }
 function chooseSeat(seat: SearchSeat) {
-  if (!result.value || booking.value.active || !canBook.value) return;
+  if (!result.value || !canChoose.value) return;
   try {
-    if (!booking.value.open(selectBooking(seat, result.value)))
+    const selection = selectBooking(seat, result.value);
+    if (booking.value.active) booking.value.close();
+    if (booking.value.open(selection)) void revealBooking();
+    else
       error.value = "请先登录后预约。";
   } catch (cause) {
     error.value =
       cause instanceof BookingError ? cause.message : "请重新查询座位。";
   }
+}
+async function revealBooking() {
+  tab.value = "search";
+  await nextTick();
+  const title = bookingLocation.value?.querySelector<HTMLElement>("#booking-title");
+  title?.focus({ preventScroll: true });
+  title?.scrollIntoView?.({ block: "start" });
+}
+function rebook(item: ReservationReceipt) {
+  if (booking.value.active) return;
+  rebookTarget.value = item;
+  query.roomId = item.roomId;
+  tab.value = "search";
+  invalidate();
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (pending.value) {
@@ -178,7 +211,8 @@ function guardNavigation(event: MouseEvent) {
 }
 function closeBooking() {
   leavingWarning.value = false;
-  invalidate();
+  if (result.value && props.gateway.mode === "live") void search();
+  else invalidate();
 }
 function message(cause: unknown) {
   return cause instanceof SearchError
@@ -188,8 +222,6 @@ function message(cause: unknown) {
 async function loadSettings() {
   invalidate();
   settings.value = undefined;
-  rooms.value = [];
-  query.roomId = "";
   const current = ++settingsGeneration;
   settingsController?.abort();
   settingsController = new AbortController();
@@ -205,44 +237,75 @@ async function loadSettings() {
     if (current === settingsGeneration) loadingSettings.value = false;
   }
 }
-async function search() {
-  if (disabled.value || searching.value) return;
-  invalidate();
+function roomLabel(room: SearchRoom) {
+  return [room.name, roomCategory(room.scope, room.department)]
+    .filter(Boolean).join(" · ");
+}
+async function loadRooms() {
+  if (roomController) return;
+  const controller = new AbortController();
+  roomController = controller;
+  try {
+    const loaded = await props.gateway.loadRooms(controller.signal);
+    if (roomController !== controller) return;
+    rooms.value = loaded;
+    roomListUnavailable.value = false;
+    if (query.roomId && !rebookTarget.value && !loaded.some((room) => room.id === query.roomId)) {
+      query.roomId = "";
+      invalidate();
+    }
+  } catch {
+    if (roomController === controller && rooms.value === undefined) roomListUnavailable.value = true;
+  } finally {
+    if (roomController === controller) roomController = undefined;
+  }
+}
+function clearRebook() {
+  if (rebookTarget.value && !rooms.value?.some((room) => room.id === query.roomId)) {
+    query.roomId = "";
+    invalidate();
+  }
+  rebookTarget.value = undefined;
+}
+async function search(refresh = false) {
+  if (disabled.value || searching.value || (refresh && (!result.value || searchController))) return;
+  if (!refresh) invalidate();
   if (!validQuery(query, settings.value!)) {
     error.value = `请填写有效日期、0–23 点的整点和 1–${settings.value!.maxHours} 小时的时长。`;
     return;
   }
   const current = generation;
-  searchController = new AbortController();
-  searching.value = true;
+  const controller = new AbortController();
+  searchController = controller;
+  if (!refresh) searching.value = true;
   try {
     const loaded = await props.gateway.search(
       { ...query },
-      searchController.signal,
+      controller.signal,
     );
-    if (current !== generation) return;
+    if (current !== generation || (refresh && booking.value.active)) return;
     result.value = loaded;
-    // Only build a room selector from results returned by the user's authorized search.
-    if (!query.roomId)
-      rooms.value = [
-        ...new Map(
-          loaded.seats.map((seat) => [
-            seat.roomId,
-            {
-              id: seat.roomId,
-              label: `${seat.roomCode} · ${seat.roomName}`,
-            },
-          ]),
-        ).values(),
-      ];
+    if (rebookTarget.value) {
+      const original = loaded.seats.find((seat) => seat.id === rebookTarget.value?.seatId);
+      if (original?.status === "available") {
+        rebookTarget.value = undefined;
+        chooseSeat(original);
+      }
+    }
   } catch (cause) {
-    if (current === generation) {
+    if (current === generation && (!refresh || !booking.value.active)) {
+      result.value = undefined;
       error.value = message(cause);
-      rooms.value = [];
-      query.roomId = "";
     }
   } finally {
     if (current === generation) searching.value = false;
+    if (searchController === controller) searchController = undefined;
+  }
+}
+function refreshWorkspace() {
+  if (document.visibilityState === "visible" && tab.value === "search") {
+    void loadRooms();
+    void search(true);
   }
 }
 function formatTime(value: string) {
@@ -264,28 +327,50 @@ watch(
     settingsGeneration++;
     searchController?.abort();
     settingsController?.abort();
+    roomController?.abort();
+    roomController = undefined;
     searching.value = false;
     loadingSettings.value = false;
     result.value = undefined;
-    rooms.value = [];
+    rooms.value = undefined;
+    query.roomId = "";
+    rebookTarget.value = undefined;
     settings.value = undefined;
     error.value = "";
-    if (actor) void loadSettings();
+    roomListUnavailable.value = false;
+    if (actor && !props.operationsOnly) {
+      void loadSettings();
+      void loadRooms();
+    }
   },
   { flush: "sync" },
 );
 onMounted(() => {
   window.addEventListener("beforeunload", beforeUnload);
-  if (props.gateway.mode !== "unconfigured") void loadSettings();
+  if (props.gateway.mode === "live" && !props.operationsOnly) {
+    window.addEventListener("focus", refreshWorkspace);
+    document.addEventListener("visibilitychange", refreshWorkspace);
+    refreshTimer = setInterval(refreshWorkspace, 5_000);
+    if (booking.value.active) void revealBooking();
+  }
+  if (!props.operationsOnly && props.gateway.mode !== "unconfigured") {
+    void loadSettings();
+    void loadRooms();
+  }
 });
 onUnmounted(() => {
   window.removeEventListener("beforeunload", beforeUnload);
+  window.removeEventListener("focus", refreshWorkspace);
+  document.removeEventListener("visibilitychange", refreshWorkspace);
+  clearInterval(refreshTimer);
   // The application-owned session, including requests in flight, survives route destruction.
   localBooking.dispose();
   generation++;
   settingsGeneration++;
   searchController?.abort();
   settingsController?.abort();
+  roomController?.abort();
+  roomController = undefined;
 });
 </script>
 
@@ -293,12 +378,12 @@ onUnmounted(() => {
   <main class="seat-search" @click.capture="guardNavigation">
     <header class="search-heading">
       <div>
-        <a href="#">← 返回首页</a>
+        <a :href="operationsOnly ? '#admin' : '#'">{{ operationsOnly ? "← 管理员工作台" : "← 返回首页" }}</a>
         <p class="eyebrow">M1 · 自习座位</p>
-        <h1>找一个适合学习的位置</h1>
-        <p>选好时间，查看座位及当前不可用原因。</p>
+        <h1>{{ operationsOnly ? "预约运营" : "找一个适合学习的位置" }}</h1>
+        <p v-if="!operationsOnly">选好时间，查看座位及当前不可用原因。</p>
       </div>
-      <a class="manage-link" href="#resources">资源管理 →</a>
+      <a v-if="showResourceLink" class="manage-link" href="#resources">资源管理 →</a>
     </header>
     <aside
       v-if="gateway.mode === 'prototype'"
@@ -318,14 +403,14 @@ onUnmounted(() => {
         >查看合成演示</a
       >
     </aside>
-    <nav class="workspace-tabs" aria-label="自习座位功能">
+    <nav v-if="!operationsOnly" class="workspace-tabs" aria-label="自习座位功能">
       <button :aria-pressed="tab === 'search'" @click="tab = 'search'">
         座位查询
       </button>
       <button :aria-pressed="tab === 'records'" @click="tab = 'records'">
         我的预约与签到
       </button>
-      <button :aria-pressed="tab === 'operations'" @click="tab = 'operations'">
+      <button v-if="showOperations" :aria-pressed="tab === 'operations'" @click="tab = 'operations'">
         运营与教室终端
       </button>
     </nav>
@@ -334,17 +419,23 @@ onUnmounted(() => {
       :gateway="recordsGateway"
       :checkin-session="checkinSession"
       :business-time-zone="gateway.businessTimeZone ?? undefined"
+      @rebook="rebook"
     />
     <OperationsWorkspace
       v-if="tab === 'operations'"
       :gateway="operationsGateway"
       :business-time-zone="gateway.businessTimeZone ?? undefined"
     />
-    <div v-show="tab === 'search'">
+    <slot v-if="tab === 'operations'" name="administration" />
+    <div v-if="!operationsOnly" v-show="tab === 'search'">
+      <p v-if="rebookTarget" role="status">
+        已选历史座位 {{ rebookTarget.roomName }} / {{ rebookTarget.seatCode }}。请选择新时段并查询。
+        <button @click="clearRebook">清除预选</button>
+      </p>
       <form
         class="search-form"
         novalidate
-        @submit.prevent="search"
+        @submit.prevent="search()"
         @input="invalidate"
         @change="invalidate"
       >
@@ -393,11 +484,14 @@ onUnmounted(() => {
               </select></label
             >
             <label for="search-room"
-              >教室<select id="search-room" v-model="query.roomId">
-                <option value="">全部查询结果中的教室</option>
+              >教室<select id="search-room" v-model="query.roomId" :disabled="!rooms?.length"
+                :aria-busy="rooms === undefined && !roomListUnavailable">
+                <option value="">{{ allRoomsLabel }}</option>
                 <option v-for="room in rooms" :key="room.id" :value="room.id">
-                  {{ room.label }}
+                  {{ roomLabel(room) }}
                 </option>
+                <option v-if="rebookTarget && !rooms?.some((room) => room.id === rebookTarget?.roomId)"
+                  :value="rebookTarget.roomId">{{ rebookTarget.roomName }}</option>
               </select></label
             >
           </div>
@@ -419,18 +513,16 @@ onUnmounted(() => {
           {{ settings.bookingHorizonDays }}
           天内时段。日期、开放时间及准入由服务端最终校验。
         </p>
-        <p class="search-hint">
-          先查询全部教室，再按返回的教室筛选。查询结果仅代表该次响应，预约提交时需重新校验。
-        </p>
       </form>
-      <BookingPanel
-        v-if="gateway.businessTimeZone"
-        :flow="booking"
-        :time-zone="gateway.businessTimeZone"
-        :prototype="bookingMode === 'prototype'"
-        :retained="!!retainedSession"
-        @closed="closeBooking"
-      />
+      <div v-if="gateway.businessTimeZone" ref="bookingLocation">
+        <BookingPanel
+          :flow="booking"
+          :time-zone="gateway.businessTimeZone"
+          :prototype="bookingMode === 'prototype'"
+          :retained="!!retainedSession"
+          @closed="closeBooking"
+        />
+      </div>
       <p
         v-if="leavingWarning && booking.pending"
         class="search-error"
@@ -469,7 +561,10 @@ onUnmounted(() => {
               {{ formatTime(result.endAt) }} · {{ result.hours }} 小时
             </p>
           </div>
-          <span>{{
+          <button v-if="booking.active" class="secondary" @click="revealBooking">
+            查看当前预约操作
+          </button>
+          <span v-else>{{
             canBook
               ? bookingMode === "prototype"
                 ? "合成预约演示"
@@ -488,7 +583,7 @@ onUnmounted(() => {
             :data-status="seat.status"
           >
             <div class="seat-card-top">
-              <span>{{ seat.roomCode }}</span
+              <span>{{ seat.roomName }}</span
               ><strong class="seat-status">{{
                 seat.status === "available"
                   ? "可用"
@@ -498,7 +593,7 @@ onUnmounted(() => {
               }}</strong>
             </div>
             <h3>{{ seat.code }} <small>号座位</small></h3>
-            <p>{{ seat.roomName }}</p>
+            <p v-if="seat.roomScope" class="outlet">{{ roomCategory(seat.roomScope, seat.roomDepartment) }}</p>
             <p class="outlet">{{ outletLabels[seat.outlet] }}</p>
             <ul v-if="seat.reasons.length">
               <li v-for="reason in seat.reasons" :key="reason">
@@ -510,12 +605,12 @@ onUnmounted(() => {
             </p>
             <button
               :disabled="
-                seat.status !== 'available' || !canBook || booking.active
+                seat.status !== 'available' || !canChoose
               "
-              :aria-label="`预约 ${seat.roomCode} ${seat.code} 号座位`"
+              :aria-label="`预约 ${seat.roomName} ${seat.code} 号座位`"
               @click="chooseSeat(seat)"
             >
-              选择此座位
+              {{ booking.state.phase === "confirming" ? "改选此座位" : "选择此座位" }}
             </button>
           </article>
         </div>

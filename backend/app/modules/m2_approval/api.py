@@ -55,6 +55,7 @@ class Decision(Input):
 
 class Revocation(Input):
     expected_version: int = Field(strict=True, ge=1)
+    reason: str = Field(default="", max_length=2000)
 
 
 class AccessChange(Input):
@@ -68,6 +69,7 @@ class ApplicationView(BaseModel):
     id: UUID
     applicant_id: UUID
     room_id: str
+    room_name: str | None = None
     starts_at: AwareDatetime
     ends_at: AwareDatetime
     purpose: str

@@ -4,16 +4,30 @@ Contract: docs/architecture/a-m1-api-v1.md
 """
 
 from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+PublicId = str | int
+MAX_RESOURCE_ID = 9223372036854775807
+
+
+class SearchRoomOut(BaseModel):
+    id: PublicId
+    code: str
+    name: str
+    access_scope: Literal["campus", "department"]
+    department_id: str | None
 
 
 class SeatAvailabilityOut(BaseModel):
-    seat_id: int
+    seat_id: PublicId
     seat_code: str
-    room_id: int
+    room_id: PublicId
     room_code: str
     room_name: str
+    room_access_scope: Literal["campus", "department"]
+    room_department_id: str | None
     outlet_type: str
     available: bool
     # e.g. {"code": "reserved"}; restriction reasons also carry source_type/source_id.
@@ -37,7 +51,7 @@ class SettingsOut(BaseModel):
 
 
 class ReservationCreate(BaseModel):
-    seat_id: int
+    seat_id: int = Field(ge=1, le=MAX_RESOURCE_ID)
     # Naive values are business-local time; offsets are honoured.
     start_at: datetime
     hours: int
@@ -46,10 +60,10 @@ class ReservationCreate(BaseModel):
 class ReservationOut(BaseModel):
     """What a student may see about their own reservation. Never includes check-in codes."""
 
-    id: int
-    seat_id: int
+    id: PublicId
+    seat_id: PublicId
     seat_code: str
-    room_id: int
+    room_id: PublicId
     room_code: str
     room_name: str
     start_at: datetime
@@ -72,17 +86,22 @@ class CheckInRequest(BaseModel):
 
 
 class RoomCodeOut(BaseModel):
-    room_id: int
+    room_id: PublicId
     date: str
     code: str
     valid_until: datetime
 
 
 class ViolationOut(BaseModel):
-    id: int
-    reservation_id: int
+    id: PublicId
+    reservation_id: PublicId
     reason: str
     occurred_at: datetime
+    corrected: bool = False
+
+
+class ViolationCorrectionRequest(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 class RestrictionApply(BaseModel):
@@ -127,8 +146,9 @@ class SettingsUpdate(BaseModel):
 
 
 class RoomUsageOut(BaseModel):
-    room_id: int
+    room_id: PublicId
     room_code: str
+    room_name: str
     seat_count: int
     reservations: dict[str, int]
     checked_in_seat_hours: float
@@ -141,13 +161,23 @@ class UsageOut(BaseModel):
     rooms: list[RoomUsageOut]
 
 
+class OperationsRoomOption(BaseModel):
+    id: PublicId
+    name: str
+
+
+class OperationsSeatOption(BaseModel):
+    id: PublicId
+    code: str
+
+
 class SeatEventOut(BaseModel):
     occurred_at: datetime
     source_type: str
     source_id: str
     action: str
-    room_id: int
-    seat_id: int | None
+    room_id: PublicId
+    seat_id: PublicId | None
     start_at: datetime
     end_at: datetime | None
     actor_id: str | None

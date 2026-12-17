@@ -21,6 +21,7 @@ class RoomOptionsActor:
     subject: str
     can_choose: bool = False
     department_id: str | None = None
+    managed_rooms: frozenset[int] | None = frozenset()
 
     def __post_init__(self):
         if not isinstance(self.subject, str) or not self.subject.strip():
@@ -68,9 +69,12 @@ def list_room_options(session: Session, actor: RoomOptionsActor, q: str, limit: 
                 rooms.c.department_id == actor.department_id,
             ),
         )
-    query = select(rooms.c.id, rooms.c.code, rooms.c.name, rooms.c.location).where(
-        rooms.c.enabled.is_(True), eligible
-    )
+    allowed = and_(rooms.c.enabled.is_(True), eligible)
+    if actor.managed_rooms is None:
+        allowed = True
+    elif actor.managed_rooms:
+        allowed = or_(allowed, rooms.c.id.in_(actor.managed_rooms))
+    query = select(rooms.c.id, rooms.c.code, rooms.c.name, rooms.c.location).where(allowed)
     if q:
         query = query.where(
             or_(

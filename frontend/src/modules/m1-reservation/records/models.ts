@@ -16,6 +16,7 @@ export interface Violation {
   reservationId: string;
   reason: string;
   occurredAt: string;
+  corrected?: boolean;
 }
 export interface RecordsGateway {
   mode: "prototype" | "live" | "unconfigured";
@@ -30,6 +31,7 @@ export interface RecordsGateway {
     actorId: string,
     signal?: AbortSignal,
   ): Promise<ReservationReceipt>;
+  cancel?(id: string, actorId: string): Promise<ReservationReceipt>;
   violations(actorId: string, signal?: AbortSignal): Promise<Violation[]>;
   checkIn(
     id: string,

@@ -205,15 +205,37 @@ describe("M2 workspace observable behavior", () => {
       purpose: "服务端用途",
       startsAt: "2030-01-02T01:00:00Z",
       endsAt: "2030-01-02T03:00:00Z",
+      createdAt: "2030-01-01T01:00:00Z",
+      reviewStatus: "PASSED",
+      stepIndex: 1,
+      revoked: false,
       statusLabel: "审批已通过",
       statusTone: "neutral",
       note: "尚未确认占用",
       reviewLabel: "审批已通过",
       integrationLabel: "正在确认占用",
+      integrationStatus: "APPLY_PENDING",
       effective: false,
       version: 1,
       allowedActions: [],
-      history: [],
+      history: [
+        {
+          id: "decision-1",
+          stepIndex: 0,
+          actorId: "reviewer-1",
+          decision: "APPROVE",
+          comment: "院系同意",
+          occurredAt: "2030-01-01T02:00:00Z",
+        },
+        {
+          id: "decision-2",
+          stepIndex: 1,
+          actorId: "reviewer-2",
+          decision: "APPROVE",
+          comment: "教室可使用",
+          occurredAt: "2030-01-01T03:00:00Z",
+        },
+      ],
     };
     const wrapper = mount(M2Workspace, {
       props: {
@@ -226,6 +248,23 @@ describe("M2 workspace observable behavior", () => {
           }),
           submit: vi.fn(),
           detail: async () => record,
+          integration: async () => ({
+            applicationId: record.id,
+            version: record.version,
+            generation: 1,
+            effective: false,
+            integrationStatus: "APPLY_PENDING",
+            operations: [
+              {
+                id: "apply-1",
+                generation: 1,
+                kind: "APPLY",
+                state: "PENDING",
+                attempts: 0,
+                errorCode: null,
+              },
+            ],
+          }),
         },
       },
     });
@@ -233,7 +272,19 @@ describe("M2 workspace observable behavior", () => {
     const detail = wrapper.get('[aria-label="申请详情"]').text();
     expect(detail).toContain("审批已通过");
     expect(detail).toContain("正在确认占用");
-    expect(detail).toContain("尚未确认生效");
+    expect(detail).not.toContain("服务端已确认生效");
+    const timeline = wrapper.get('[aria-label="申请处理时间线"]');
+    expect(
+      timeline.findAll("time").map((time) => time.attributes("datetime")),
+    ).toEqual([
+      record.createdAt,
+      record.history[0]?.occurredAt,
+      record.history[1]?.occurredAt,
+    ]);
+    expect(timeline.findAll("time")[0]!.text()).toContain("09:00");
+    expect(timeline.text()).toContain("第 1 级审批 · 通过");
+    expect(timeline.text()).toContain("第 2 级审批 · 通过");
+    expect(timeline.text()).toContain("教室可使用");
     expect(wrapper.find('[aria-label="服务端允许操作"]').text()).toContain(
       "当前没有服务端允许的操作",
     );
@@ -251,6 +302,10 @@ describe("M2 workspace observable behavior", () => {
       purpose: "服务端用途",
       startsAt: "2030-01-02T01:00:00Z",
       endsAt: "2030-01-02T03:00:00Z",
+      createdAt: "2030-01-01T01:00:00Z",
+      reviewStatus: "REVIEWING",
+      stepIndex: 0,
+      revoked: false,
       statusLabel: "审批中",
       statusTone: "neutral",
       note: "等待决定",
@@ -343,6 +398,10 @@ describe("M2 workspace observable behavior", () => {
       purpose: "服务端用途",
       startsAt: "2030-01-02T01:00:00Z",
       endsAt: "2030-01-02T03:00:00Z",
+      createdAt: "2030-01-01T01:00:00Z",
+      reviewStatus: "REVIEWING",
+      stepIndex: 0,
+      revoked: false,
       statusLabel: "审批中",
       statusTone: "neutral",
       note: "等待决定",

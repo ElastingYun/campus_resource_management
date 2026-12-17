@@ -1,5 +1,7 @@
+import app.common.notifications.local  # noqa: F401
 import app.common.resources.models  # noqa: F401  (registers tables on Base.metadata)
 import app.modules.m1_reservation.models  # noqa: F401
+import app.modules.m3_repair.tables  # noqa: F401
 from alembic import context
 from app.config import Settings
 from app.database import Base, build_engine

@@ -2,6 +2,7 @@ import { localStart, reasonLabels, SearchError, validQuery } from "./models";
 import type {
   Outlet,
   SearchResult,
+  SearchRoom,
   SearchSeat,
   SearchSettings,
   SeatQuery,
@@ -28,6 +29,23 @@ function identifier(value: unknown): string {
 function textField(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) throw malformed();
   return value;
+}
+function parseRooms(value: unknown): SearchRoom[] {
+  if (!Array.isArray(value)) throw malformed();
+  const seen = new Set<string>();
+  return value.map((entry: unknown) => {
+    const room = object(entry);
+    const id = identifier(room.id);
+    const scope = room.access_scope;
+    const department = room.department_id === null ? null : textField(room.department_id);
+    if (
+      seen.has(id) ||
+      (scope !== "campus" && scope !== "department") ||
+      (scope === "department" && !department)
+    ) throw malformed();
+    seen.add(id);
+    return { id, code: textField(room.code), name: textField(room.name), scope, department };
+  });
 }
 function instant(value: unknown): string {
   const text = textField(value);
@@ -87,14 +105,22 @@ function parseResult(
       roomId = identifier(seat.room_id);
     const roomCode = textField(seat.room_code),
       roomName = textField(seat.room_name);
+    const roomScope = seat.room_access_scope;
+    const roomDepartment = seat.room_department_id;
+    if (
+      (roomScope !== undefined && roomScope !== "campus" && roomScope !== "department") ||
+      (roomDepartment !== undefined && roomDepartment !== null && typeof roomDepartment !== "string") ||
+      (roomScope === "department" && !roomDepartment)
+    ) throw malformed();
+    const roomFingerprint = JSON.stringify([roomCode, roomName, roomScope, roomDepartment]);
     if (
       seen.has(id) ||
       (rooms.has(roomId) &&
-        rooms.get(roomId) !== JSON.stringify([roomCode, roomName]))
+        rooms.get(roomId) !== roomFingerprint)
     )
       throw malformed();
     seen.add(id);
-    rooms.set(roomId, JSON.stringify([roomCode, roomName]));
+    rooms.set(roomId, roomFingerprint);
     if (
       typeof seat.outlet_type !== "string" ||
       !["none", "fixed", "rail"].includes(seat.outlet_type) ||
@@ -123,6 +149,7 @@ function parseResult(
       roomId,
       roomCode,
       roomName,
+      ...(roomScope === undefined ? {} : { roomScope, roomDepartment }),
       outlet: seat.outlet_type as Outlet,
       status,
       reasons: [...new Set(reasons)],
@@ -205,6 +232,9 @@ export function createHttpSeatSearchGateway(options: {
       };
       return { ...settings };
     },
+    async loadRooms(signal) {
+      return parseRooms(await get("/api/v1/m1/rooms", signal));
+    },
     async search(query, signal) {
       if (!settings || !validQuery(query, settings))
         throw new SearchError(
@@ -233,6 +263,7 @@ export function createUnconfiguredSeatSearchGateway(): SeatSearchGateway {
     mode: "unconfigured",
     businessTimeZone: null,
     loadSettings: unavailable,
+    loadRooms: unavailable,
     search: unavailable,
   };
 }

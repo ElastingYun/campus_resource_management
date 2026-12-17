@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -210,13 +211,20 @@ class ResourceService:
         if policy is None:
             raise ResourceError(503, "creation_unconfigured", "教室创建配置尚未确认")
 
+        scope = data.access_scope or policy.access_scope
+        department = (data.department_id or policy.department_id) if scope == "department" else None
+        if scope == "department" and not department:
+            raise ResourceError(422, "department_required", "院系教室须指定院系")
+
         def operation():
+            if policy.standard_room_names:
+                self._room_name(data.name, scope, department)
             resource_id = self.session.scalar(
                 insert(rooms)
                 .values(
-                    **data.model_dump(),
-                    access_scope=policy.access_scope,
-                    department_id=policy.department_id,
+                    **data.model_dump(exclude={"access_scope", "department_id"}),
+                    access_scope=scope,
+                    department_id=department,
                     open_time=policy.open_time,
                     close_time=policy.close_time,
                     enabled=policy.enabled,
@@ -228,6 +236,30 @@ class ResourceService:
             return _view(row)
 
         return self._write(operation)
+
+    def _room_name(self, name: str, scope: str, department: str | None, room_id: int | None = None):
+        if scope == "campus":
+            pattern, example = r"[AB][0-9]{3}", "A301 或 B206"
+        else:
+            prefix = {"chemistry": "CHEM", "literature": "LIT", "physics": "PHYS"}.get(
+                department, (department or "").upper()
+            )
+            if not re.fullmatch(r"[A-Z]+", prefix):
+                raise ResourceError(422, "invalid_department_prefix", "院系须使用英文字母缩写")
+            pattern, example = re.escape(prefix) + r"[0-9]{3}", f"{prefix}301"
+        if not re.fullmatch(pattern, name):
+            raise ResourceError(
+                422, "invalid_room_name", f"教室名称格式不正确，请使用 {example} 这样的名称"
+            )
+        if self.session.get_bind().dialect.name == "postgresql":
+            self.session.execute(
+                select(func.pg_advisory_xact_lock(func.hashtextextended(name, 7421)))
+            )
+        duplicates = select(rooms.c.id).where(func.upper(rooms.c.name) == name)
+        if room_id is not None:
+            duplicates = duplicates.where(rooms.c.id != room_id)
+        if self.session.scalar(duplicates.limit(1)) is not None:
+            raise ResourceError(409, "duplicate_room_name", "教室名称已被使用")
 
     def create_seat(self, room_id: int, data: SeatCreate):
         self._authorize(write=True)
@@ -266,6 +298,29 @@ class ResourceService:
             if _view(row)["revision"] != data.expected_revision:
                 raise ResourceError(409, "stale_revision", "资料已更新，请重新加载后确认修改")
             changes = data.model_dump(exclude_unset=True, exclude={"expected_revision"})
+            if table is rooms:
+                updated = {**row, **changes}
+                if updated["open_time"] >= updated["close_time"]:
+                    raise ResourceError(422, "invalid_hours", "关闭时间须晚于开放时间")
+                if updated["access_scope"] == "department" and not updated["department_id"]:
+                    raise ResourceError(422, "department_required", "院系教室须指定院系")
+                if updated["access_scope"] == "campus":
+                    changes["department_id"] = None
+                    updated["department_id"] = None
+                if (
+                    self.new_room_settings
+                    and self.new_room_settings.standard_room_names
+                    and any(
+                        updated[key] != row[key]
+                        for key in ("name", "access_scope", "department_id")
+                    )
+                ):
+                    self._room_name(
+                        updated["name"],
+                        updated["access_scope"],
+                        updated["department_id"],
+                        resource_id,
+                    )
             self.session.execute(
                 update(table)
                 .where(table.c.id == resource_id)

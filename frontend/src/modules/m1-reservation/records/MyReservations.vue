@@ -30,7 +30,7 @@ const actor = computed(() => {
 const flow = computed(() =>
   session?.currentActorId === actor.value ? (session?.current ?? null) : null,
 );
-const emit = defineEmits<{ pending: [value: boolean] }>();
+const emit = defineEmits<{ pending: [value: boolean]; rebook: [item: ReservationReceipt] }>();
 watch(
   () => session?.pending ?? false,
   (value) => emit("pending", value),
@@ -44,6 +44,8 @@ const loading = ref(false),
   error = ref(""),
   violationError = ref("");
 const code = ref("");
+const cancelling = ref(false);
+const cancelError = ref("");
 let generation = 0,
   violationGeneration = 0;
 let controller: AbortController | undefined,
@@ -155,6 +157,20 @@ async function recover() {
   await flow.value?.recover();
   if (flow.value?.state.phase === "resolved") void load();
 }
+async function cancel(item: ReservationReceipt) {
+  const owner = actor.value;
+  if (!owner || !props.gateway.cancel || cancelling.value) return;
+  cancelling.value = true;
+  cancelError.value = "";
+  try {
+    await props.gateway.cancel(item.id, owner);
+    if (owner === actor.value) await load();
+  } catch (cause) {
+    if (owner === actor.value) cancelError.value = message(cause);
+  } finally {
+    cancelling.value = false;
+  }
+}
 function time(value: string) {
   return new Intl.DateTimeFormat("zh-CN", {
     timeZone: props.businessTimeZone!,
@@ -217,10 +233,11 @@ onUnmounted(clear);
       <div class="records-grid">
         <article v-for="item in page.items" :key="item.id" class="record">
           <div class="record-title">
-            <strong>{{ item.roomCode }} · {{ item.seatCode }} 号座位</strong
-            ><span>{{ reservationLabels[item.status] }}</span>
+            <strong>{{ item.roomName }} · {{ item.seatCode }} 号座位</strong
+            ><span>{{ item.status === "checked_in" && Date.parse(item.endAt) <= Date.now()
+              ? "已完成" : reservationLabels[item.status] }}</span>
           </div>
-          <p>{{ item.roomName }} · 预约 #{{ item.id }}</p>
+          <p>预约 #{{ item.id }}</p>
           <p>{{ time(item.startAt) }} 至 {{ time(item.endAt) }}</p>
           <p v-if="item.checkedInAt">签到于 {{ time(item.checkedInAt) }}</p>
           <p v-if="item.cancelledAt">
@@ -228,7 +245,9 @@ onUnmounted(clear);
             }}<span v-if="item.cancelReason">
               ·
               {{
-                item.cancelReason === "no_show" ? "未签到" : "服务端已记录原因"
+              item.cancelReason === "no_show" ? "未签到" :
+              item.cancelReason === "maintenance_ended" ? "维修提前结束" :
+              item.cancelReason === "restricted" ? "维修影响" : "服务端已记录原因"
               }}</span
             >
           </p>
@@ -240,8 +259,12 @@ onUnmounted(clear);
           >
             输入现场码
           </button>
+          <button v-if="gateway.cancel && item.status === 'booked' && Date.parse(item.startAt) > Date.now()"
+            :disabled="cancelling" @click="cancel(item)">取消预约</button>
+          <button v-if="gateway.mode === 'live'" @click="emit('rebook', item)">重约此座位</button>
         </article>
       </div>
+      <p v-if="cancelError" role="alert">{{ cancelError }}</p>
       <nav class="pagination" aria-label="预约分页">
         <button :disabled="loading || query.offset === 0" @click="move(-1)">
           上一页</button
@@ -263,7 +286,7 @@ onUnmounted(clear);
     >
       <h3>
         预约 #{{ flow.visibleReceipt.id }} ·
-        {{ flow.visibleReceipt.roomCode }} / {{ flow.visibleReceipt.seatCode }}
+        {{ flow.visibleReceipt.roomName }} / {{ flow.visibleReceipt.seatCode }}
       </h3>
       <p role="status">{{ flow.state.message }}</p>
       <form
@@ -315,9 +338,10 @@ onUnmounted(clear);
       <p v-if="violations?.length === 0">暂无违约记录。</p>
       <ul v-if="violations?.length">
         <li v-for="item in violations" :key="item.id">
-          预约 #{{ item.reservationId }} ·
+          违约 #{{ item.id }} · 预约 #{{ item.reservationId }} ·
           {{ item.reason === "no_show" ? "未签到记录" : "服务端违约记录" }} ·
           {{ time(item.occurredAt) }}
+          <strong v-if="item.corrected"> · 已更正</strong>
         </li>
       </ul>
     </section>

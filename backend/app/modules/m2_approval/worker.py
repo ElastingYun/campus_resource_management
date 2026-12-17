@@ -15,6 +15,7 @@ class RetrySettings:
     lease: timedelta
     delay: timedelta
     max_attempts: int
+    retry_schedule: tuple[timedelta, ...] = ()
 
     def __post_init__(self):
         if (
@@ -104,7 +105,14 @@ class OperationWorker:
                    lease_token=NULL,error_code=%s WHERE id=%s AND lease_token=%s RETURNING *""",
                 (
                     "CONFLICT" if conflict else "DONE" if confirmed else "UNKNOWN",
-                    now + self.settings.delay,
+                    now
+                    + (
+                        self.settings.retry_schedule[
+                            min(operation["attempts"], len(self.settings.retry_schedule) - 1)
+                        ]
+                        if self.settings.retry_schedule
+                        else self.settings.delay
+                    ),
                     error or (None if confirmed else "REMOTE_UNCONFIRMED"),
                     operation["id"],
                     operation["lease_token"],
