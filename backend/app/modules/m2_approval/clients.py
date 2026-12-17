@@ -1,3 +1,4 @@
+from datetime import time
 from enum import StrEnum
 from typing import Protocol
 from urllib.parse import quote
@@ -144,8 +145,15 @@ class HttpResourceGateway:
                 or type(body.get("enabled")) is not bool
             ):
                 raise ValueError("Invalid resource response")
+            name = body.get("name")
             room = Room(
-                room_id, body.get("department_id"), body["enabled"], body.get("access_scope")
+                room_id,
+                body.get("department_id"),
+                body["enabled"],
+                body.get("access_scope"),
+                time.fromisoformat(body["open_time"]) if "open_time" in body else None,
+                time.fromisoformat(body["close_time"]) if "close_time" in body else None,
+                name=name.strip() or None if isinstance(name, str) else None,
             )
             if self.require_access_scope:
                 if "department_id" not in body:

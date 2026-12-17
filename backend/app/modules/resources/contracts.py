@@ -6,7 +6,14 @@ from datetime import time
 from typing import Annotated, Literal, Self
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.orm import Session
 
 OutletType = Literal["none", "fixed", "rail"]
@@ -45,6 +52,7 @@ class NewRoomSettings:
     access_scope: Literal["campus", "department"]
     enabled: bool
     department_id: str | None = None
+    standard_room_names: bool = False
 
     def __post_init__(self):
         if self.open_time.tzinfo or self.close_time.tzinfo or self.open_time >= self.close_time:
@@ -86,6 +94,8 @@ class RoomCreate(InputModel):
     code: Code
     name: Name
     location: Location
+    access_scope: Literal["campus", "department"] | None = None
+    department_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None
 
 
 class SeatCreate(InputModel):
@@ -108,11 +118,27 @@ class RoomPatch(PatchModel):
     code: Code | None = None
     name: Name | None = None
     location: Location | None = None
+    open_time: time | None = None
+    close_time: time | None = None
+    enabled: bool | None = None
+    access_scope: Literal["campus", "department"] | None = None
+    department_id: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] | None
+    ) = None
+
+    @field_validator("open_time", "close_time", mode="before")
+    @classmethod
+    def wall_time(cls, value):
+        parsed = time.fromisoformat(value) if isinstance(value, str) else value
+        if isinstance(parsed, time) and (parsed.tzinfo is not None or parsed.microsecond):
+            raise ValueError("Supply a local opening time without an offset")
+        return parsed
 
 
 class SeatPatch(PatchModel):
     code: Code | None = None
     outlet_type: OutletType | None = None
+    enabled: bool | None = None
 
 
 class RoomView(BaseModel):

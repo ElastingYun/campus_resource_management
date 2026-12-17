@@ -7,6 +7,7 @@ test.skip(
 
 test("ordinary applicant searches, pages beyond 100 choices and submits a BIGINT room", async ({
   page,
+  request: api,
 }, info) => {
   const password = process.env.CAMPUS_BOOTSTRAP_PASSWORD;
   if (!password)
@@ -79,10 +80,18 @@ test("ordinary applicant searches, pages beyond 100 choices and submits a BIGINT
   await page.getByRole("button", { name: "提交申请", exact: true }).click();
   const request = await requestPromise;
   expect(request.postDataJSON().room_id).toBe("9007199254740993");
-  expect((await responsePromise).status()).toBe(201);
+  const submitted = await responsePromise;
+  expect(submitted.status()).toBe(201);
+  const application = await submitted.json();
   const detail = page.getByRole("region", { name: "申请详情" });
   await expect(detail).toContainText(purpose);
   await expect(detail).toContainText("尚未确认生效");
+  const timeline = detail.getByRole("region", { name: "申请处理时间线" });
+  await expect(timeline.getByText("第 1 级审批 · 待审批")).toBeVisible();
+  await expect(timeline.locator("time")).toHaveAttribute(
+    "datetime",
+    application.created_at,
+  );
   await expect(
     page.getByRole("region", { name: "占用处理进度" }),
   ).toContainText("尚未产生占用或释放操作");
@@ -92,6 +101,51 @@ test("ordinary applicant searches, pages beyond 100 choices and submits a BIGINT
     path: `test-results/${info.project.name}-m2-real-room-options.png`,
     fullPage: true,
   });
+
+  const endpoint = `/api/v1/m2/applications/${application.id}`;
+  let version = application.version;
+  const approvalTimeline = [
+    { username: "m2-live-reviewer-one", step: 1, next: "第 2 级审批 · 待审批" },
+    { username: "m2-live-reviewer-two", step: 2, next: "正在确认占用" },
+  ];
+  for (const { username, step, next } of approvalTimeline) {
+    const login = await api.post("/api/v1/auth/sessions", {
+      data: { username, password },
+    });
+    expect(login.ok()).toBe(true);
+    const headers = {
+      Authorization: `Bearer ${(await login.json()).access_token}`,
+    };
+    const approved = await api.post(`${endpoint}/decisions`, {
+      headers: {
+        ...headers,
+        "Idempotency-Key": `timeline-${application.id}-${step}`,
+      },
+      data: {
+        decision: "APPROVE",
+        comment: `Timeline stage ${step}`,
+        expected_version: version,
+      },
+    });
+    expect(approved.status()).toBe(200);
+    version = (await approved.json()).version;
+    const history = await api.get(`${endpoint}/history`, { headers });
+    expect(history.status()).toBe(200);
+    const events = await history.json();
+    await timeline.getByRole("button", { name: "刷新时间线" }).click();
+    await expect(timeline.locator("time").nth(step)).toHaveAttribute(
+      "datetime",
+      events[step - 1].occurred_at,
+    );
+    await expect(timeline.getByText(`第 ${step} 级审批 · 通过`)).toBeVisible();
+    await expect(timeline.getByText(`Timeline stage ${step}`)).toBeVisible();
+    await expect(timeline.getByText(next, { exact: true })).toBeVisible();
+    expect(
+      (await api.delete("/api/v1/auth/sessions/current", { headers })).status(),
+    ).toBe(204);
+  }
+  await expect(timeline.locator("time")).toHaveCount(3);
+  await expect(timeline.getByText("服务端已确认生效")).toHaveCount(0);
   await page.getByRole("button", { name: "退出登录", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "登录申请工作台" }),

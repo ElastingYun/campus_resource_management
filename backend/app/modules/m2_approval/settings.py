@@ -37,6 +37,7 @@ class WorkflowConfiguration(Configuration):
     deadline_inclusive: bool
     require_rejection_reason: bool
     allow_revocation: bool
+    campus_policy: bool = False
 
 
 class SubmissionConfiguration(Configuration):
@@ -45,6 +46,9 @@ class SubmissionConfiguration(Configuration):
     minimum_notice_seconds: int = Field(ge=0)
     time_granularity_seconds: int | None = Field(ge=1, le=86400)
     max_duration_seconds: int | None = Field(gt=0)
+    min_duration_seconds: int = Field(default=0, ge=0)
+    max_notice_seconds: int | None = Field(default=None, gt=0)
+    enforce_opening_hours: bool = False
     room_access_policy: Literal["legacy", "campus_or_own_department"] = "legacy"
 
     @model_validator(mode="after")
@@ -125,6 +129,7 @@ class M1Configuration(EndpointConfiguration):
 
 class AccessConfiguration(Configuration):
     same_department_only: bool
+    managed_permissions: list[str] = Field(default_factory=list)
 
 
 class ComponentConfiguration(Configuration):

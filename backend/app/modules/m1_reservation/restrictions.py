@@ -1,21 +1,22 @@
 """Write-back API for M2 (whole-room approvals) and M3 (repairs) — see the API contract.
 
 Applying is idempotent per (source_type, source_id); releasing is idempotent and
-only ever affects its own source. Existing personal reservations under a new
-restriction are reported to the caller, not cancelled: that policy is undecided.
+only ever affects its own source. The operation API enforces the campus policy.
 """
 
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.common.resources.models import Room
 from app.modules.m1_reservation import events, repository
 from app.modules.m1_reservation.errors import M1Error
 from app.modules.m1_reservation.identity import CurrentUser
-from app.modules.m1_reservation.models import SeatRestriction
+from app.modules.m1_reservation.jobs import _enqueue
+from app.modules.m1_reservation.models import Reservation, SeatRestriction
 from app.modules.m1_reservation.timeslots import to_business_time
 
 PERMISSIONS = {
@@ -56,6 +57,7 @@ def apply(
     note: str,
     now: datetime,
     tz: ZoneInfo,
+    integration: bool = False,
 ) -> tuple[SeatRestriction, bool, list[int]]:
     """Returns (restriction, created, ids of active reservations it overlaps)."""
     _authorize(user, source_type, source_id)
@@ -71,12 +73,12 @@ def apply(
         raise M1Error(422, "end_required", "整教室占用必须给出结束时间")
     if end is not None and end <= start:
         raise M1Error(422, "invalid_interval", "结束时间必须晚于开始时间")
-    if session.get(Room, room_id) is None:
-        raise M1Error(404, "room_not_found", "自习室不存在")
-
     # Exclusive room lock: bookings in flight for this room finish first, so
     # they are either refused by this restriction or listed as affected.
     repository.lock_room_exclusive(session, room_id)
+    room = session.get(Room, room_id, with_for_update={"read": True})
+    if room is None:
+        raise M1Error(404, "room_not_found", "自习室不存在")
     existing = repository.restriction_by_source(session, source_type, source_id)
     if existing is not None:
         if existing.status == "released":
@@ -104,9 +106,40 @@ def apply(
         created_by=user.id,
         created_at=now,
     )
+    affected = repository.active_reservations_under(session, restriction)
+    if integration and source_type == "m2_approval":
+        assert end is not None
+        if (
+            not room.enabled
+            or now >= start
+            or start.date() != end.date()
+            or start.time() < room.open_time
+            or end.time() > room.close_time
+            or affected
+            or repository.restrictions_in_effect(session, [room_id], start, end)
+        ):
+            raise M1Error(
+                409, "room_occupancy_conflict", "教室已停用、时段不符或存在有效预约或限制"
+            )
     session.add(restriction)
     session.flush()
-    affected = repository.active_reservations_under(session, restriction)
+    if integration and source_type == "m3_repair" and affected:
+        reservations = session.scalars(
+            select(Reservation)
+            .where(Reservation.id.in_(affected))
+            .order_by(Reservation.id)
+            .with_for_update()
+        )
+        for reservation in reservations:
+            if reservation.status == "checked_in" and reservation.end_at > now:
+                reservation.status = "cancelled"
+                reservation.cancelled_at = now
+                reservation.cancel_reason = "maintenance_ended"
+                reservation.updated_at = now
+                _enqueue(session, reservation, "maintenance_ended", now)
+                events.record_reservation(session, reservation, "maintenance_ended", user.id, now)
+            elif reservation.status == "booked":
+                _enqueue(session, reservation, "maintenance_notice", now)
     events.record(
         session,
         source_type=source_type,
@@ -120,7 +153,8 @@ def apply(
         occurred_at=now,
         detail={"affected_reservation_ids": affected},
     )
-    session.commit()
+    if not integration:
+        session.commit()
     return restriction, True, affected
 
 
@@ -132,6 +166,7 @@ def release(
     *,
     reason: str,
     now: datetime,
+    commit: bool = True,
 ) -> tuple[SeatRestriction, bool]:
     """Returns (restriction, released_now). Releasing twice is a no-op, not an error."""
     _authorize(user, source_type, source_id)
@@ -159,5 +194,6 @@ def release(
         occurred_at=now,
         detail={"reason": reason},
     )
-    session.commit()
+    if commit:
+        session.commit()
     return restriction, True

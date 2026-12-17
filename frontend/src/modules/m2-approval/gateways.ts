@@ -21,12 +21,12 @@ export function createPrototypeGateway(): M2Gateway {
     rooms: [
       {
         id: "DEMO-ROOM-01",
-        name: "示例研讨室 A",
+        name: "A101",
         location: "示例教学楼 · 二层",
       },
       {
         id: "DEMO-ROOM-02",
-        name: "示例研讨室 B",
+        name: "B202",
         location: "示例教学楼 · 三层",
       },
     ],
@@ -34,7 +34,7 @@ export function createPrototypeGateway(): M2Gateway {
       {
         id: "DEMO-001",
         roomId: "DEMO-ROOM-01",
-        roomName: "示例研讨室 A",
+        roomName: "A101",
         purpose: "课程小组讨论（示例）",
         startsAt: "2026-10-29T09:00",
         endsAt: "2026-10-29T11:00",
@@ -45,7 +45,7 @@ export function createPrototypeGateway(): M2Gateway {
       {
         id: "DEMO-002",
         roomId: "DEMO-ROOM-02",
-        roomName: "示例研讨室 B",
+        roomName: "B202",
         purpose: "课堂展示排练（示例）",
         startsAt: "2026-10-30T14:00",
         endsAt: "2026-10-30T16:00",
@@ -56,7 +56,7 @@ export function createPrototypeGateway(): M2Gateway {
       {
         id: "DEMO-003",
         roomId: "DEMO-ROOM-01",
-        roomName: "示例研讨室 A",
+        roomName: "A101",
         purpose: "补充申请资料（示例）",
         startsAt: "2026-10-31T10:00",
         endsAt: "2026-10-31T12:00",

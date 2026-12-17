@@ -60,6 +60,7 @@ def create_resources_router(
     *,
     actor_dependency: Callable = get_resource_actor,
     room_options_actor_dependency: Callable = get_room_options_actor,
+    repair_options_actor_dependency: Callable = get_room_options_actor,
     session_dependency: Callable = get_resource_session,
     new_room_settings: NewRoomSettings | None = None,
     audit_sink: AuditSink | None = None,
@@ -79,6 +80,16 @@ def create_resources_router(
     @router.get("/room-options", response_model=RoomOptionsPage)
     def room_options(
         actor: Annotated[RoomOptionsActor, Depends(room_options_actor_dependency)],
+        session: Annotated[Session, Depends(session_dependency)],
+        q: Search = "",
+        limit: Limit = 20,
+        offset: Offset = 0,
+    ):
+        return safe_read(lambda: list_room_options(session, actor, q.strip(), limit, offset))
+
+    @router.get("/repair-room-options", response_model=RoomOptionsPage)
+    def repair_room_options(
+        actor: Annotated[RoomOptionsActor, Depends(repair_options_actor_dependency)],
         session: Annotated[Session, Depends(session_dependency)],
         q: Search = "",
         limit: Limit = 20,

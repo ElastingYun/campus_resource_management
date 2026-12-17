@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import time, timedelta
 from typing import Protocol
 
 from app.common.auth.domain import ServiceError
@@ -11,6 +11,9 @@ class Room:
     department_id: str | None
     enabled: bool
     access_scope: str | None = None
+    open_time: time | None = None
+    close_time: time | None = None
+    name: str | None = None
 
 
 class ResourceGateway(Protocol):
@@ -35,6 +38,7 @@ class Workflow:
     deadline_inclusive: bool
     require_rejection_reason: bool
     allow_revocation: bool
+    campus_policy: bool = False
 
     def __post_init__(self):
         if not self.version or not self.steps:

@@ -1,0 +1,75 @@
+--- a/backend/app/modules/m3_repair/tables.py
++++ b/backend/app/modules/m3_repair/tables.py
+@@ -12,6 +12,7 @@
+     Table,
+     Text,
+     UniqueConstraint,
++    text,
+ )
+ 
+ from app.database import Base
+@@ -67,6 +68,12 @@
+     Column("accepted_at", DateTime(timezone=True)),
+     Column("rating", Integer),
+     Column("rating_comment", Text),
++    Index(
++        "ix_m3_pending_release_due",
++        "release_due",
++        "ticket_id",
++        postgresql_where=text("release_state = 'PENDING'"),
++    ),
+ )
+ 
+ ticket_escalations = Table(
+--- a/backend/app/modules/m3_repair/local_workflow.py
++++ b/backend/app/modules/m3_repair/local_workflow.py
+@@ -124,6 +124,7 @@
+                         ticket_workflow.c.release_state == "PENDING",
+                         ticket_workflow.c.release_due <= now,
+                     )
++                    .order_by(ticket_workflow.c.release_due, ticket_workflow.c.ticket_id)
+                     .limit(20)
+                 )
+                 .mappings()
+--- a/backend/tests/c_module/test_main_migration_join.py
++++ b/backend/tests/c_module/test_main_migration_join.py
+@@ -10,7 +10,7 @@
+ from app.modules.m2_approval.migrate import migrate, verify_schema
+ from tests.conftest import create_database, database_url, drop_database, run_alembic
+ 
+-LOCAL_HEAD = "0011_local_mail_and_checkin"
++LOCAL_HEAD = "0012_pending_repair_release"
+ 
+ 
+ @pytest.mark.parametrize(
+@@ -22,6 +22,7 @@
+         "0007_merge_m1_c",
+         "e02_m3_tickets",
+         "e03_m3_assignment",
++        "0011_local_mail_and_checkin",
+         "legacy_c",
+     ],
+ )
+@@ -38,8 +39,13 @@
+         "0007_merge_m1_c",
+         "e02_m3_tickets",
+         "e03_m3_assignment",
++        "0011_local_mail_and_checkin",
+     )
+-    m3_started = starting_revision in ("e02_m3_tickets", "e03_m3_assignment")
++    m3_started = starting_revision in (
++        "e02_m3_tickets",
++        "e03_m3_assignment",
++        "0011_local_mail_and_checkin",
++    )
+     try:
+         if starting_revision == "legacy_c":
+             migrate(c_db)
+@@ -57,6 +63,7 @@
+         c_started = starting_revision in (
+             "0002_c_identity_approval",
+             "0007_merge_m1_c",
++            "0011_local_mail_and_checkin",
+             "legacy_c",
+         )
+         if c_started:

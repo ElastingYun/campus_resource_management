@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.common.resources.models import Room, Seat
 from app.modules.m1_reservation import availability, events, repository
 from app.modules.m1_reservation.errors import M1Error
 from app.modules.m1_reservation.identity import CurrentUser
@@ -73,6 +74,12 @@ def create(
     # Lock order (user -> room shared -> seat) is the same everywhere: no cycles.
     repository.lock_room_shared(session, room.id)
     repository.lock_seat(session, seat.id)
+    # Resource edits lock the same database rows. Read their latest values after
+    # waiting and hold read locks through the reservation commit.
+    room = session.get(Room, room.id, populate_existing=True, with_for_update={"read": True})
+    seat = session.get(Seat, seat.id, populate_existing=True, with_for_update={"read": True})
+    if room is None or seat is None:
+        raise M1Error(404, "seat_not_found", "座位不存在")
 
     result = availability.evaluate(session, [(seat, room)], slot, user, tz)[0]
     if not result.available:

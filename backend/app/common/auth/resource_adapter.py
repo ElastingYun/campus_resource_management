@@ -55,6 +55,7 @@ class NewRoomPolicy(StrictConfiguration):
     access_scope: Literal["campus", "department"]
     department_id: str | None = Field(min_length=1, max_length=64)
     enabled: bool
+    standard_room_names: bool = False
 
     @model_validator(mode="after")
     def explicit_creation_policy(self) -> Self:
@@ -69,6 +70,7 @@ class ResourceManagementConfiguration(StrictConfiguration):
     permissions: ResourcePermissions
     new_room: NewRoomPolicy | None = None
     room_options_permission: Literal["m2.submit"] | None = None
+    repair_options_permission: Literal["m3.create"] | None = None
 
 
 def resource_scopes(principal: Principal) -> frozenset[int] | None:
@@ -171,7 +173,10 @@ def install_resource_management(
     ):
         raise ValueError("Resource routes must not already be mounted")
     catalog_actor = None
-    if configuration.room_options_permission is not None:
+    if (
+        configuration.room_options_permission is not None
+        or configuration.repair_options_permission is not None
+    ):
         try:
             from app.modules.resources.catalog import RoomOptionsActor
         except ImportError:
@@ -216,6 +221,16 @@ def install_resource_management(
             raise ServiceError(
                 503, "RESOURCE_IDENTITY_UNAVAILABLE", "暂时无法确认教室目录身份"
             ) from None
+
+    def repair_options_actor(principal: Annotated[Principal, Depends(principal_for_request)]):
+        return catalog_actor(
+            subject=str(principal.subject_id),
+            can_choose=configuration.repair_options_permission in principal.permissions,
+            department_id=principal.department_id,
+            managed_rooms=resource_scopes(principal)
+            if "m3.assign" in principal.permissions
+            else frozenset(),
+        )
 
     async def resource_error(request: Request, exc):
         detail = exc.detail
@@ -263,6 +278,11 @@ def install_resource_management(
             audit_sink=resource_audit_sink(audit, auth.clock),
             new_room_settings=NewRoomSettings(**policy.model_dump()) if policy else None,
             **({"room_options_actor_dependency": room_options_actor} if catalog_actor else {}),
+            **(
+                {"repair_options_actor_dependency": repair_options_actor}
+                if configuration.repair_options_permission
+                else {}
+            ),
         )
     )
     application.add_exception_handler(ResourceError, resource_error)

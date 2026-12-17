@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from datetime import datetime
 
-from sqlalchemy import Integer, cast, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.common.resources.models import Room, Seat
@@ -28,17 +28,23 @@ def lock_user(session: Session, user_id: str) -> None:
 
 def lock_room_shared(session: Session, room_id: int) -> None:
     """Bookings share the room lock; writers of room-wide restrictions take it exclusively."""
-    session.execute(select(func.pg_advisory_xact_lock_shared(_LOCK_ROOM, cast(room_id, Integer))))
+    session.execute(
+        select(func.pg_advisory_xact_lock_shared(func.hashtextextended(str(room_id), _LOCK_ROOM)))
+    )
 
 
 def lock_room_exclusive(session: Session, room_id: int) -> None:
-    session.execute(select(func.pg_advisory_xact_lock(_LOCK_ROOM, cast(room_id, Integer))))
+    session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(str(room_id), _LOCK_ROOM)))
+    )
 
 
 def lock_seat(session: Session, seat_id: int) -> None:
     """Queue bookings of one seat. Without it, concurrent overlapping inserts can
     deadlock inside the exclusion-constraint check (found by test_concurrency)."""
-    session.execute(select(func.pg_advisory_xact_lock(_LOCK_SEAT, cast(seat_id, Integer))))
+    session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(str(seat_id), _LOCK_SEAT)))
+    )
 
 
 def seats_with_rooms(
@@ -61,6 +67,14 @@ def seats_with_rooms(
     elif has_outlet is False:
         query = query.where(Seat.outlet_type == "none")
     return list(session.execute(query.order_by(Room.code, Seat.code)).all())
+
+
+def rooms_for_department(session: Session, department_id: str | None) -> list[Room]:
+    scope = Room.access_scope == "campus"
+    if department_id:
+        owned = (Room.access_scope == "department") & (Room.department_id == department_id)
+        scope = or_(scope, owned)
+    return list(session.scalars(select(Room).where(Room.enabled, scope).order_by(Room.code)))
 
 
 def reserved_seat_ids(session: Session, seat_ids: Iterable[int], slot: Slot) -> set[int]:

@@ -22,6 +22,8 @@ class M3Permissions(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     create: Permission
     read_own: Permission
+    assign: Permission | None = None
+    start: Permission | None = None
 
 
 class M3TicketAudit:
@@ -55,6 +57,28 @@ class M3TicketAudit:
             after="REPORTED",
         )
 
+    def record_transition(
+        self, session, *, action, ticket_id, room_id, operation_id, before_status, after_status, now
+    ):
+        self.audit.record_in_session(
+            session,
+            actor=self.subject_id,
+            action=f"m3.ticket.{action}",
+            target=ticket_id,
+            result="SUCCESS",
+            now=aware(now),
+            request_id=operation_id,
+            room_id=room_id,
+            before=before_status,
+            after=after_status,
+        )
+
+    def record_assigned(self, session, *, actor, assignee_id, **details):
+        self.record_transition(session, action="assign", **details)
+
+    def record_started(self, session, *, actor, **details):
+        self.record_transition(session, action="start", **details)
+
 
 def install_m3_identity(
     application: FastAPI,
@@ -63,6 +87,8 @@ def install_m3_identity(
     audit: AuditService,
     permissions: M3Permissions,
     room_policy_factory: Callable | None = None,
+    assignment_policy_factory: Callable | None = None,
+    restriction_factory: Callable | None = None,
 ) -> None:
     """A host supplies an approved room policy bound to this request's Principal.
 
@@ -102,6 +128,8 @@ def install_m3_identity(
             subject_id=str(principal.subject_id),
             can_create=permissions.create in principal.permissions,
             can_read_own=permissions.read_own in principal.permissions,
+            can_assign=permissions.assign in principal.permissions,
+            can_start_repair=permissions.start in principal.permissions,
         )
 
     def ticket_audit(principal: Annotated[Principal, Depends(principal_for_request)]):
@@ -112,11 +140,33 @@ def install_m3_identity(
             return get_room_policy()
         return room_policy_factory(principal)
 
+    def assignment_policy(principal: Annotated[Principal, Depends(principal_for_request)]):
+        return assignment_policy_factory(principal)
+
+    def restriction(principal: Annotated[Principal, Depends(principal_for_request)]):
+        return restriction_factory(principal)
+
     application.include_router(
         create_router(
             actor_dependency=actor,
             room_policy_dependency=room_policy,
             audit_dependency=ticket_audit,
+            **(
+                {
+                    "assignment_policy_dependency": assignment_policy,
+                    "assignment_audit_dependency": ticket_audit,
+                }
+                if assignment_policy_factory
+                else {}
+            ),
+            **(
+                {
+                    "restriction_confirmation_dependency": restriction,
+                    "work_start_audit_dependency": ticket_audit,
+                }
+                if restriction_factory
+                else {}
+            ),
         )
     )
     application.state.m3_auth_installed = True

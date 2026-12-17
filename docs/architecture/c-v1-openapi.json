@@ -165,6 +165,17 @@
             "title": "Room Id",
             "type": "string"
           },
+          "room_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Name"
+          },
           "starts_at": {
             "format": "date-time",
             "title": "Starts At",
@@ -633,6 +644,12 @@
             "minimum": 1.0,
             "title": "Expected Version",
             "type": "integer"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Reason",
+            "type": "string"
           }
         },
         "required": [

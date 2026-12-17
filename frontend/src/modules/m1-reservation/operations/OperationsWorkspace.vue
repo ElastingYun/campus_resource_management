@@ -8,6 +8,8 @@ import type {
   UsageReport,
   SeatEvent,
   RoomCode,
+  OperationsRoom,
+  OperationsSeat,
 } from "./models";
 const props = defineProps<{
   gateway: OperationsGateway;
@@ -47,22 +49,33 @@ const date = ref(zone.value ? businessDate(new Date(), zone.value) : ""),
 const report = ref<UsageReport>(),
   events = ref<SeatEvent[]>(),
   code = ref<RoomCode>();
-type Task = "usage" | "events" | "code";
-const loading = reactive({ usage: false, events: false, code: false }),
-  errors = reactive({ usage: "", events: "", code: "" });
-const generations = { usage: 0, events: 0, code: 0 };
+const terminalDisplay = ref(false);
+const rooms = ref<OperationsRoom[]>([]), seats = ref<OperationsSeat[]>([]);
+const roomName = computed(() => rooms.value.find((item) => item.id === roomId.value)?.name);
+type Task = "usage" | "events" | "code" | "rooms" | "seats";
+const loading = reactive({ usage: false, events: false, code: false, rooms: false, seats: false }),
+  errors = reactive({ usage: "", events: "", code: "", rooms: "", seats: "" });
+const generations = { usage: 0, events: 0, code: 0, rooms: 0, seats: 0 };
 const controllers: Partial<Record<Task, AbortController>> = {};
 let timer: ReturnType<typeof setInterval> | undefined;
-function clear() {
-  for (const task of ["usage", "events", "code"] as const) {
+let nextCodeCheck = 0;
+let nextOperationsRefresh = 0;
+function cancel(...tasks: Task[]) {
+  for (const task of tasks) {
     generations[task]++;
     controllers[task]?.abort();
     loading[task] = false;
     errors[task] = "";
   }
+}
+function clear() {
+  cancel("usage", "events", "code", "rooms", "seats");
   report.value = undefined;
   events.value = undefined;
   code.value = undefined;
+  terminalDisplay.value = false;
+  rooms.value = [];
+  seats.value = [];
 }
 async function run<T>(
   task: Task,
@@ -71,9 +84,8 @@ async function run<T>(
 ) {
   if (
     !enabled.value ||
-    !(task === "code"
-      ? capabilities.value.roomCode
-      : capabilities.value.operations)
+    !(task === "rooms" ? capabilities.value.operations || capabilities.value.roomCode
+      : task === "code" ? capabilities.value.roomCode : capabilities.value.operations)
   )
     return;
   const owner = actor.value!,
@@ -96,8 +108,16 @@ async function run<T>(
     if (generation === generations[task]) loading[task] = false;
   }
 }
-function loadUsage() {
-  report.value = undefined;
+function loadRooms() {
+  return run("rooms", (owner, signal) => props.gateway.rooms(owner, signal), (items) => {
+    rooms.value = items;
+    if (!items.some((room) => room.id === roomId.value)) {
+      roomId.value = items.length === 1 ? items[0]!.id : "";
+    }
+  });
+}
+function loadUsage(refresh = false) {
+  if (!refresh) report.value = undefined;
   return run(
     "usage",
     (owner, signal) => props.gateway.usage(date.value, owner, signal),
@@ -106,8 +126,8 @@ function loadUsage() {
     },
   );
 }
-function loadEvents() {
-  events.value = undefined;
+function loadEvents(refresh = false) {
+  if (!refresh) events.value = undefined;
   return run(
     "events",
     (owner, signal) =>
@@ -123,6 +143,7 @@ function loadEvents() {
 }
 function loadCode() {
   code.value = undefined;
+  nextCodeCheck = Date.now() + 15_000;
   return run(
     "code",
     (owner, signal) => props.gateway.roomCode(roomId.value, owner, signal),
@@ -134,6 +155,15 @@ function loadCode() {
       code.value = result;
     },
   );
+}
+function startTerminalDisplay() {
+  terminalDisplay.value = true;
+  return loadCode();
+}
+function hideCode() {
+  terminalDisplay.value = false;
+  code.value = undefined;
+  cancel("code");
 }
 function time(value: string) {
   return new Intl.DateTimeFormat("zh-CN", {
@@ -156,15 +186,36 @@ function source(value: string) {
 }
 watch(
   () => JSON.stringify([actor.value, capabilities.value, zone.value]),
-  clear,
-  { flush: "sync" },
+  () => {
+    clear();
+    roomId.value = "";
+    void loadRooms();
+  },
+  { flush: "sync", immediate: true },
 );
-watch([date, roomId, seatId], clear, { flush: "sync" });
+watch(date, () => { cancel("usage"); report.value = undefined; }, { flush: "sync" });
+watch(roomId, (id) => {
+  cancel("events", "seats");
+  hideCode();
+  events.value = undefined;
+  seats.value = [];
+  seatId.value = "";
+  if (id) void run("seats", (owner, signal) => props.gateway.seats(id, owner, signal), (items) => { seats.value = items; });
+}, { flush: "sync" });
+watch(seatId, () => { cancel("events"); events.value = undefined; }, { flush: "sync" });
 onMounted(() => {
   timer = setInterval(() => {
     if (code.value && Date.parse(code.value.validUntil) <= Date.now()) {
       code.value = undefined;
-      errors.code = "教室码已过期，请重新获取。";
+      if (!terminalDisplay.value) errors.code = "教室码已过期，请重新获取。";
+    }
+    if (terminalDisplay.value && !code.value && !loading.code && Date.now() >= nextCodeCheck)
+      void loadCode();
+    if (props.gateway.mode === "live" && document.visibilityState === "visible" &&
+        capabilities.value.operations && Date.now() >= nextOperationsRefresh) {
+      nextOperationsRefresh = Date.now() + 5_000;
+      if (report.value && !loading.usage) void loadUsage(true);
+      if (events.value && !loading.events) void loadEvents(true);
     }
   }, 1000);
 });
@@ -185,7 +236,7 @@ onUnmounted(() => {
       <h3>每日运营汇总</h3>
       <p>按服务端口径展示当日汇总，前端不重新计算容量或利用率。</p>
       <p v-if="!capabilities.operations">当前账号没有运营查看权限。</p>
-      <form @submit.prevent="loadUsage">
+      <form @submit.prevent="loadUsage()">
         <label
           >汇总日期
           <input
@@ -218,7 +269,7 @@ onUnmounted(() => {
           </thead>
           <tbody>
             <tr v-for="room in report.rooms" :key="room.id">
-              <th>{{ room.code }} / {{ room.id }}</th>
+              <th>{{ room.name ?? room.code }}</th>
               <td>{{ room.seats }}</td>
               <td v-for="(_, status) in reservationLabels" :key="status">
                 {{ room.reservations[status] }}
@@ -232,30 +283,30 @@ onUnmounted(() => {
       </div>
     </section>
     <section class="panel" aria-label="来源与教室码">
-      <h3>教室来源轨迹 / 授权终端</h3>
+      <h3>座位状态变更记录</h3>
       <p>
-        仅使用已知的稳定编号查询；来源轨迹不表示当前可预约，座位留空时查询全室。
+        选择自习室，查看个人预约、整室审批、维修下架和恢复的记录。
       </p>
       <div class="identifiers">
         <label
-          >教室稳定ID
-          <input
-            v-model="roomId"
-            inputmode="numeric"
-            :disabled="!enabled" /></label
+          >自习室名称
+          <select id="operations-room" v-model="roomId" :disabled="!enabled || !rooms.length">
+            <option value="">{{ loading.rooms ? "正在加载自习室…" : "请选择自习室" }}</option>
+            <option v-for="room in rooms" :key="room.id" :value="room.id">{{ room.name }}</option>
+          </select></label
         ><label
-          >座位稳定ID（可选）
-          <input
-            v-model="seatId"
-            inputmode="numeric"
-            :disabled="!enabled || !capabilities.operations"
-        /></label>
+          >座位编号（可选）
+          <select id="operations-seat" v-model="seatId" :disabled="!enabled || !capabilities.operations || !seats.length">
+            <option value="">全部座位</option>
+            <option v-for="seat in seats" :key="seat.id" :value="seat.id">{{ seat.code }}</option>
+          </select></label>
       </div>
+      <p v-if="errors.rooms || errors.seats" role="alert" class="error">{{ errors.rooms || errors.seats }}</p>
       <button
         :disabled="
           !enabled || !capabilities.operations || !roomId || loading.events
         "
-        @click="loadEvents"
+        @click="loadEvents()"
       >
         查询来源轨迹
       </button>
@@ -266,7 +317,7 @@ onUnmounted(() => {
         <ul class="events">
           <li v-for="(event, index) in events" :key="index">
             <strong>{{ source(event.sourceType) }}</strong> ·
-            {{ event.seatId ? `座位 ${event.seatId}` : "整室范围" }}<br />记录于
+            {{ event.seatId ? (seats.find((seat) => seat.id === event.seatId)?.code ?? "单个座位") : "整室范围" }}<br />记录于
             {{ time(event.occurredAt) }}；影响时段 {{ time(event.startAt) }} →
             {{ event.endAt ? time(event.endAt) : "未提供结束时间" }}
           </li>
@@ -274,9 +325,9 @@ onUnmounted(() => {
         <p>仅展示最近最多50条；服务端未提供历史总数。</p></template
       >
       <section class="room-code" aria-label="授权教室码">
-        <h4>当前日教室码</h4>
+        <h4>教室现场签到码</h4>
         <p>
-          仅供获授权的教室终端或管理员现场展示。学生请在“我的预约”输入现场码，页面不会自动获取。
+          选择获授权的自习室，即可开启现场屏幕展示。六位签到码每天自动更新。
         </p>
         <p v-if="!capabilities.roomCode">当前账号没有教室码查看权限。</p>
         <button
@@ -287,13 +338,21 @@ onUnmounted(() => {
         >
           获取当前教室码
         </button>
+        <button
+          v-if="enabled && capabilities.roomCode && roomId && !terminalDisplay"
+          :disabled="loading.code"
+          @click="startTerminalDisplay"
+        >
+          开启终端展示
+        </button>
+        <button v-if="terminalDisplay" @click="hideCode">结束终端展示</button>
         <p v-if="loading.code" role="status">正在获取教室码…</p>
         <p v-if="errors.code" role="alert" class="error">{{ errors.code }}</p>
         <div v-if="code" class="code-display">
-          <p>教室 {{ code.roomId }} · {{ code.date }}</p>
+          <p>{{ roomName }} · {{ code.date }}</p>
           <strong>{{ code.code }}</strong>
           <p>服务端有效截止 {{ time(code.validUntil) }}（{{ zone }}）</p>
-          <button @click="code = undefined">隐藏教室码</button>
+          <button v-if="!terminalDisplay" @click="hideCode">隐藏教室码</button>
         </div>
       </section>
     </section>
@@ -340,7 +399,7 @@ label {
   align-items: center;
   flex-wrap: wrap;
 }
-input {
+input, select {
   border: 1px solid #bccdc3;
   padding: 10px;
   border-radius: 8px;

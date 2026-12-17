@@ -37,7 +37,7 @@ describe("B-06 operations behavior and room-code privacy", () => {
     await wrapper.get("form").trigger("submit");
     await flushPromises();
     expect(wrapper.get("table").text()).toContain("5.00%");
-    await wrapper.get('[inputmode="numeric"]').setValue("2");
+    await wrapper.get("#operations-room").setValue("2");
     await button(wrapper, "查询来源轨迹").trigger("click");
     await flushPromises();
     expect(wrapper.text()).toContain("物业报修");
@@ -52,7 +52,7 @@ describe("B-06 operations behavior and room-code privacy", () => {
     expect(button(wrapper, "查询汇总").attributes("disabled")).toBeDefined();
     await wrapper.get("form").trigger("submit");
     expect(usage).not.toHaveBeenCalled();
-    await wrapper.get('[inputmode="numeric"]').setValue("2");
+    await wrapper.get("#operations-room").setValue("2");
     await button(wrapper, "获取当前教室码").trigger("click");
     await flushPromises();
     expect(wrapper.get(".code-display").text()).toContain("123456");
@@ -62,7 +62,7 @@ describe("B-06 operations behavior and room-code privacy", () => {
     const gateway = createPrototypeOperationsGateway(),
       read = vi.spyOn(gateway, "roomCode"),
       wrapper = await view(gateway);
-    await wrapper.get('[inputmode="numeric"]').setValue("2");
+    await wrapper.get("#operations-room").setValue("2");
     await button(wrapper, "获取当前教室码").trigger("click");
     await flushPromises();
     expect(wrapper.find(".code-display").exists()).toBe(true);
@@ -70,6 +70,23 @@ describe("B-06 operations behavior and room-code privacy", () => {
     expect(wrapper.find(".code-display").exists()).toBe(false);
     expect(wrapper.text()).toContain("已过期");
     expect(read).toHaveBeenCalledTimes(1);
+  });
+  it("renews expired codes only while the terminal display is enabled", async () => {
+    vi.useFakeTimers();
+    const gateway = createPrototypeOperationsGateway(),
+      read = vi.spyOn(gateway, "roomCode"),
+      wrapper = await view(gateway);
+    await wrapper.get("#operations-room").setValue("2");
+    await button(wrapper, "开启终端展示").trigger("click");
+    await flushPromises();
+    expect(read).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_001);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(wrapper.find(".code-display").exists()).toBe(true);
+    await button(wrapper, "结束终端展示").trigger("click");
+    await vi.advanceTimersByTimeAsync(60_001);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(wrapper.find(".code-display").exists()).toBe(false);
   });
   it("clears the code on account or permission changes", async () => {
     const actor = ref("A"),
@@ -81,7 +98,7 @@ describe("B-06 operations behavior and room-code privacy", () => {
       roomCode: allowed.value,
     });
     const wrapper = await view(gateway);
-    await wrapper.get('[inputmode="numeric"]').setValue("2");
+    await wrapper.get("#operations-room").setValue("2");
     await button(wrapper, "获取当前教室码").trigger("click");
     await flushPromises();
     actor.value = "B";
@@ -113,7 +130,7 @@ describe("B-06 operations behavior and room-code privacy", () => {
     const gateway = createPrototypeOperationsGateway(),
       read = vi.spyOn(gateway, "roomCode"),
       first = await view(gateway);
-    await first.get('[inputmode="numeric"]').setValue("2");
+    await first.get("#operations-room").setValue("2");
     await button(first, "获取当前教室码").trigger("click");
     await flushPromises();
     first.unmount();

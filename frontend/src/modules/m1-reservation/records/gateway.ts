@@ -19,6 +19,7 @@ const rejected: Record<string, [number, string]> = {
   invalid_checkin_code: [422, "现场码不正确，请核对教室后重新输入。"],
   checkin_not_open: [409, "尚未到服务端允许的签到时间。"],
   checkin_closed: [409, "服务端签到窗口已关闭，请刷新预约状态。"],
+  checkin_rate_limited: [429, "本分钟签到尝试已达上限。"],
 };
 
 export function createHttpRecordsGateway(options: {
@@ -42,6 +43,7 @@ export function createHttpRecordsGateway(options: {
     actorId: string,
     signal?: AbortSignal,
     code?: string,
+    cancel = false,
   ): Promise<unknown> {
     let session;
     try {
@@ -58,7 +60,7 @@ export function createHttpRecordsGateway(options: {
       !/^[\x21-\x7e]+$/.test(session.accessToken)
     )
       throw new RecordsError("请使用原账号核对预约。");
-    const writing = code !== undefined;
+    const writing = code !== undefined || cancel;
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
@@ -79,7 +81,7 @@ export function createHttpRecordsGateway(options: {
           Authorization: `Bearer ${session.accessToken}`,
           ...(writing ? { "Content-Type": "application/json" } : {}),
         },
-        ...(writing ? { body: JSON.stringify({ code }) } : {}),
+        ...(code !== undefined ? { body: JSON.stringify({ code }) } : {}),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -102,7 +104,9 @@ export function createHttpRecordsGateway(options: {
         if (response.status === 422 && Array.isArray(data.detail))
           throw new RecordsError("签到字段未被服务接受，请核对输入。");
         throw new RecordsError(
-          writing
+          cancel
+            ? "取消结果尚未确认，请刷新原预约。"
+            : writing
             ? "签到结果尚未确认，请查询原预约。"
             : "暂时无法读取预约记录。",
           writing,
@@ -189,6 +193,9 @@ export function createHttpRecordsGateway(options: {
     async read(id, actorId, signal) {
       return receipt(await send(path(id), actorId, signal), id);
     },
+    async cancel(id, actorId) {
+      return receipt(await send(`${path(id)}/cancel`, actorId, undefined, undefined, true), id);
+    },
     async checkIn(id, code, actorId, signal) {
       if (!code.trim() || code.trim().length > 32)
         throw new RecordsError("请输入 1–32 个字符的现场码。");
@@ -209,6 +216,7 @@ export function createHttpRecordsGateway(options: {
             reservationId: identifier(data.reservation_id),
             reason: text(data.reason),
             occurredAt: instant(data.occurred_at),
+            ...(data.corrected === true ? { corrected: true } : {}),
           };
         });
         if (new Set(items.map((item) => item.id)).size !== items.length)

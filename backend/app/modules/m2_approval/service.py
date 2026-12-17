@@ -107,6 +107,25 @@ class ApprovalService:
             and principal.covers(row["room_id"])
             and row["steps"][row["step_index"]]["permission"] in principal.permissions
             and (row["rules"]["allow_self_review"] or row["applicant_id"] != principal.subject_id)
+            and (
+                not row["rules"].get("campus_policy")
+                or row["step_index"] != 0
+                or row["rules"]["applicant_department"] == principal.department_id
+            )
+        )
+
+    def _can_revoke(self, principal, row, now):
+        if (
+            row["revoked"]
+            or not row["rules"]["allow_revocation"]
+            or row["review_status"] not in ("REVIEWING", "PASSED")
+        ):
+            return False
+        manager = "m2.revoke" in principal.permissions and principal.covers(row["room_id"])
+        if not row["rules"].get("campus_policy"):
+            return manager
+        return (manager and now < row["ends_at"]) or (
+            row["applicant_id"] == principal.subject_id and now < row["starts_at"]
         )
 
     def _readable(self, principal, row):
@@ -196,6 +215,8 @@ class ApprovalService:
             for s in workflow.steps
         ]
         rules = {k: v for k, v in asdict(workflow).items() if k != "steps"}
+        if workflow.campus_policy:
+            rules["applicant_department"] = principal.department_id
         with self.database.transaction() as conn:
             fingerprint, previous = self._receipt(conn, principal, "submit", key, payload)
             if previous is not None:
@@ -227,7 +248,21 @@ class ApprovalService:
         with self.database.transaction() as conn:
             row = self._load(conn, application_id)
             self._readable(principal, row)
-            return public(row)
+            result = public(row)
+        return self._room_names([result])[0]
+
+    def _room_names(self, results):
+        names = {}
+        for result in results:
+            room_id = result["room_id"]
+            if room_id not in names:
+                try:
+                    name = self.resources.get_room(room_id).name
+                    names[room_id] = name if isinstance(name, str) else None
+                except ServiceError:
+                    names[room_id] = None
+            result["room_name"] = names[room_id]
+        return results
 
     def integration_progress(self, principal, application_id):
         with self.database.transaction() as conn:
@@ -263,13 +298,7 @@ class ApprovalService:
             allowed = []
             if self._can_review(principal, row) and not self._expired(row, aware(self.clock())):
                 allowed.extend(("APPROVE", "REJECT"))
-            if (
-                "m2.revoke" in principal.permissions
-                and principal.covers(row["room_id"])
-                and row["rules"]["allow_revocation"]
-                and not row["revoked"]
-                and row["review_status"] in ("REVIEWING", "PASSED")
-            ):
+            if self._can_revoke(principal, row, aware(self.clock())):
                 allowed.append("REVOKE")
             return {
                 "application_id": row["id"],
@@ -285,7 +314,11 @@ class ApprovalService:
                     (NOT %s AND %s AND (%s OR room_id=ANY(%s))) OR
                     (%s AND (%s OR room_id=ANY(%s)) AND review_status='REVIEWING' AND NOT revoked
                      AND (steps->step_index->>'permission')=ANY(%s)
-                     AND ((rules->>'allow_self_review')::boolean OR applicant_id<>%s)))
+                     AND ((rules->>'allow_self_review')::boolean OR applicant_id<>%s)
+                     AND (NOT COALESCE((rules->>'campus_policy')::boolean,false) OR
+                          ((step_index<>0 OR rules->>'applicant_department'=%s) AND NOT EXISTS (
+                           SELECT 1 FROM c_decisions d
+                           WHERE d.application_id=a.id AND d.actor_id=%s)))))
                    ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s""",
                 (
                     tasks_only,
@@ -299,11 +332,14 @@ class ApprovalService:
                     list(principal.room_ids),
                     list(principal.permissions),
                     principal.subject_id,
+                    principal.department_id,
+                    principal.subject_id,
                     limit,
                     offset,
                 ),
             ).fetchall()
-            return [public(row) for row in rows]
+            results = [public(row) for row in rows]
+        return self._room_names(results)
 
     def history(self, principal, application_id):
         with self.database.transaction() as conn:
@@ -349,6 +385,14 @@ class ApprovalService:
                 raise ServiceError(409, "INVALID_STATE", "申请已不能审批")
             if not self._can_review(principal, row):
                 raise ServiceError(403, "WRONG_REVIEWER", "无权处理当前节点")
+            if (
+                row["rules"].get("campus_policy")
+                and conn.execute(
+                    "SELECT 1 FROM c_decisions WHERE application_id=%s AND actor_id=%s",
+                    (row["id"], principal.subject_id),
+                ).fetchone()
+            ):
+                raise ServiceError(403, "ALREADY_REVIEWED", "同一人不能审批两级")
             now = aware(self.clock())
             if self._expired(row, now):
                 raise ServiceError(409, "REVIEW_EXPIRED", "审批期限已到")
@@ -418,20 +462,56 @@ class ApprovalService:
                 self._audit(conn, None, row, "m2.timeout", "REVIEWING/NONE", now, str(uuid4()))
                 record_business_event(conn, row, "application.timed_out", now)
                 count += 1
+            cutoff = conn.execute(
+                """SELECT * FROM c_applications WHERE review_status='PASSED' AND NOT revoked
+                   AND COALESCE((rules->>'campus_policy')::boolean,false)
+                   AND integration_status IN ('APPLY_PENDING','APPLY_UNKNOWN')
+                   AND starts_at<=%s ORDER BY starts_at,id LIMIT %s FOR UPDATE SKIP LOCKED""",
+                (now + timedelta(hours=1), limit),
+            ).fetchall()
+            for original in cutoff:
+                row = self._revoke_row(conn, original, now)
+                self._audit(
+                    conn,
+                    None,
+                    row,
+                    "m2.occupancy_timeout",
+                    original["integration_status"],
+                    now,
+                    str(uuid4()),
+                )
+                record_business_event(conn, row, "application.revoked", now)
+                count += 1
         return count
 
-    def revoke(self, principal, application_id, *, expected_version, key, request_id):
-        principal.require("m2.revoke")
+    def _revoke_row(self, conn, row, now):
+        has_operation = row["generation"] > 0
+        row = conn.execute(
+            """UPDATE c_applications SET revoked=true,version=version+1,
+               generation=generation+%s,integration_status=%s,updated_at=%s
+               WHERE id=%s RETURNING *""",
+            (int(has_operation), "RELEASE_PENDING" if has_operation else "NONE", now, row["id"]),
+        ).fetchone()
+        if has_operation:
+            self._operation(conn, row, "RELEASE", now)
+        return row
+
+    def revoke(self, principal, application_id, *, expected_version, key, request_id, reason=""):
         action = "revoke:" + str(application_id)
         with self.database.transaction() as conn:
+            row = self._load(conn, application_id, lock=True)
+            is_owner = principal.subject_id == row["applicant_id"]
+            if not (row["rules"].get("campus_policy") and is_owner):
+                principal.require("m2.revoke", row["room_id"])
             fingerprint, previous = self._receipt(
-                conn, principal, action, key, {"expected_version": expected_version}
+                conn,
+                principal,
+                action,
+                key,
+                {"expected_version": expected_version, "reason": reason},
             )
             if previous is not None:
-                principal.require("m2.revoke", previous["room_id"])
                 return previous
-            row = self._load(conn, application_id, lock=True)
-            principal.require("m2.revoke", row["room_id"])
             if not row["rules"]["allow_revocation"]:
                 raise ServiceError(403, "REVOCATION_DISABLED", "当前流程未开放撤销")
             if row["version"] != expected_version:
@@ -439,21 +519,12 @@ class ApprovalService:
             if row["revoked"] or row["review_status"] not in ("REVIEWING", "PASSED"):
                 raise ServiceError(409, "INVALID_STATE", "当前申请不能撤销")
             now = aware(self.clock())
+            if not self._can_revoke(principal, row, now):
+                raise ServiceError(409, "REVOCATION_CLOSED", "当前已超过可撤销时限")
+            if row["rules"].get("campus_policy") and (not is_owner or now >= row["starts_at"]):
+                clean_text(reason, "撤销原因", 2000)
             before = row["review_status"] + "/" + row["integration_status"]
-            has_operation = row["generation"] > 0
-            row = conn.execute(
-                """UPDATE c_applications SET revoked=true,version=version+1,
-                   generation=generation+%s,integration_status=%s,updated_at=%s
-                   WHERE id=%s RETURNING *""",
-                (
-                    1 if has_operation else 0,
-                    "RELEASE_PENDING" if has_operation else "NONE",
-                    now,
-                    row["id"],
-                ),
-            ).fetchone()
-            if has_operation:
-                self._operation(conn, row, "RELEASE", now)
+            row = self._revoke_row(conn, row, now)
             self._audit(conn, principal, row, "m2.revoke", before, now, request_id)
-            record_business_event(conn, row, "application.revoked", now)
+            record_business_event(conn, row, "application.revoked", now, reason=reason.strip())
             return self._save_receipt(conn, principal, action, key, fingerprint, row)

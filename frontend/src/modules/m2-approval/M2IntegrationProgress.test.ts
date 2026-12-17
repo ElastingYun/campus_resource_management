@@ -13,6 +13,10 @@ const record = (): ApplicationDetails => ({
   purpose: "合成进度测试",
   startsAt: "2030-01-02T01:00:00Z",
   endsAt: "2030-01-02T03:00:00Z",
+  createdAt: "2030-01-01T01:00:00Z",
+  reviewStatus: "PASSED",
+  stepIndex: 1,
+  revoked: false,
   statusLabel: "审批已通过",
   statusTone: "neutral",
   note: "占用尚未确认",
@@ -168,4 +172,98 @@ describe("observable integration diagnostics", () => {
     expect(integration).toHaveBeenCalledTimes(2);
     expect(wrapper.text()).toContain("自动重试已停止");
   });
+  it("refreshes both detail and progress from the timeline and hides cached success on failure", async () => {
+    const application = {
+      ...record(),
+      effective: true,
+      integrationStatus: "APPLIED",
+    };
+    const progress = parseIntegrationProgress(
+      integrationProgress({
+        integration_status: "APPLIED",
+        effective: true,
+        operations: [
+          {
+            ...integrationProgress().operations[0]!,
+            state: "DONE",
+            error_code: null,
+          },
+        ],
+      }),
+    );
+    const detail = vi.fn().mockResolvedValue(application);
+    const integration = vi
+      .fn()
+      .mockResolvedValueOnce(progress)
+      .mockRejectedValue(new Error("read failed"));
+    const wrapper = mount(M2Workspace, {
+      props: {
+        gateway: {
+          mode: "live",
+          load: async () => ({ rooms: [], applications: [application] }),
+          submit: vi.fn(),
+          detail,
+          integration,
+        },
+      },
+    });
+    await flushPromises();
+    const timeline = wrapper.get('[aria-label="申请处理时间线"]');
+    expect(timeline.text()).toContain("服务端已确认生效");
+    await timeline.get("button").trigger("click");
+    await flushPromises();
+    expect(detail).toHaveBeenCalledTimes(2);
+    expect(integration).toHaveBeenCalledTimes(2);
+    expect(timeline.get('[role="alert"]').text()).toContain(
+      "当前未确认处理结果",
+    );
+    expect(wrapper.text()).not.toContain("服务端已确认生效");
+  });
+
+  it.each([
+    {
+      status: "APPLY_CONFLICT",
+      kind: "APPLY",
+      state: "CONFLICT",
+      label: "占用冲突",
+    },
+    {
+      status: "RELEASE_PENDING",
+      kind: "RELEASE",
+      state: "PENDING",
+      label: "正在确认释放",
+    },
+    {
+      status: "RELEASED",
+      kind: "RELEASE",
+      state: "DONE",
+      label: "本申请来源已释放",
+    },
+  ])(
+    "shows the current $status outcome",
+    async ({ status, kind, state, label }) => {
+      const value = parseIntegrationProgress(
+        integrationProgress({
+          integration_status: status,
+          operations: [
+            {
+              ...integrationProgress().operations[0]!,
+              kind,
+              state,
+              error_code: null,
+            },
+          ],
+        }),
+      );
+      const wrapper = mount(M2IntegrationProgress, {
+        props: {
+          application: { ...record(), integrationStatus: status },
+          loadProgress: async () => value,
+        },
+      });
+      await flushPromises();
+      expect(wrapper.text()).toContain(label);
+      expect(wrapper.text()).not.toContain("服务端已确认生效");
+    },
+  );
 });

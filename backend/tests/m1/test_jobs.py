@@ -98,6 +98,29 @@ def test_no_show_releases_the_rest_of_the_slot(client, clock, seeded, engine):
     assert book(client, seat, local(2, 11), 1, headers=auth("stu-002")).status_code == 201
 
 
+def test_violation_correction_keeps_the_original_record(client, clock, seeded, engine):
+    rid = book(client, seeded["seats"]["LIB-101-01"], local(2, 10)).json()["id"]
+    run(engine, local(2, 10, 15))
+    item = client.get("/api/v1/m1/violations/me", headers=auth()).json()[0]
+    path = f"/api/v1/m1/ops/violations/{item['id']}/correction"
+    body = {"reason": "核实终端未能显示签到码"}
+    assert client.post(path, headers=auth(), json=body).status_code == 403
+    ops = auth("ops-test", perms=("m1:violations:correct",))
+    assert client.post(path, headers=ops, json=body).status_code == 200
+    assert client.post(path, headers=ops, json=body).status_code == 200
+    corrected = client.get("/api/v1/m1/violations/me", headers=auth()).json()[0]
+    assert corrected["id"] == item["id"] and corrected["reservation_id"] == rid
+    assert corrected["reason"] == "no_show" and corrected["corrected"] is True
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM m1_violation_corrections")).scalar_one() == 1
+        assert (
+            conn.execute(
+                text("SELECT count(*) FROM m1_seat_state_events WHERE action='violation_corrected'")
+            ).scalar_one()
+            == 1
+        )
+
+
 def test_checked_in_and_cancelled_reservations_are_never_no_shows(client, clock, seeded, engine):
     present = book(client, seeded["seats"]["LIB-101-01"], local(2, 10)).json()["id"]
     cancelled = book(

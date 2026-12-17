@@ -10,7 +10,7 @@ from app.common.auth.database import Database
 from app.modules.m2_approval.migrate import migrate, verify_schema
 from tests.conftest import create_database, database_url, drop_database, run_alembic
 
-MERGE_HEAD = "0008_merge_c_m3"
+LOCAL_HEAD = "0012_pending_repair_release"
 
 
 @pytest.mark.parametrize(
@@ -22,6 +22,7 @@ MERGE_HEAD = "0008_merge_c_m3"
         "0007_merge_m1_c",
         "e02_m3_tickets",
         "e03_m3_assignment",
+        "0011_local_mail_and_checkin",
         "legacy_c",
     ],
 )
@@ -38,8 +39,13 @@ def test_join_replays_empty_a_c_and_legacy_c_databases_without_losing_data(
         "0007_merge_m1_c",
         "e02_m3_tickets",
         "e03_m3_assignment",
+        "0011_local_mail_and_checkin",
     )
-    m3_started = starting_revision in ("e02_m3_tickets", "e03_m3_assignment")
+    m3_started = starting_revision in (
+        "e02_m3_tickets",
+        "e03_m3_assignment",
+        "0011_local_mail_and_checkin",
+    )
     try:
         if starting_revision == "legacy_c":
             migrate(c_db)
@@ -57,6 +63,7 @@ def test_join_replays_empty_a_c_and_legacy_c_databases_without_losing_data(
         c_started = starting_revision in (
             "0002_c_identity_approval",
             "0007_merge_m1_c",
+            "0011_local_mail_and_checkin",
             "legacy_c",
         )
         if c_started:
@@ -86,7 +93,7 @@ def test_join_replays_empty_a_c_and_legacy_c_databases_without_losing_data(
         with engine.connect() as conn:
             assert conn.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalars().all() == [MERGE_HEAD]
+            ).scalars().all() == [LOCAL_HEAD]
             tables = set(inspect(conn).get_table_names())
             assert {
                 "rooms",
@@ -129,7 +136,7 @@ def test_combined_downgrade_remains_refused_and_keeps_existing_tables(postgres_s
         assert set(inspect(engine).get_table_names()) == before
         with engine.connect() as conn:
             assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-                MERGE_HEAD
+                LOCAL_HEAD
             )
         with Database(engine_provider=lambda: engine).transaction() as conn:
             verify_schema(conn)

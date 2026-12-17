@@ -112,8 +112,31 @@ class Violation(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class ViolationCorrection(Base):
+    """An append-only correction preserving the original no-show record."""
+
+    __tablename__ = "m1_violation_corrections"
+    violation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("m1_violations.id"), primary_key=True
+    )
+    reason: Mapped[str] = mapped_column(String(500))
+    actor_id: Mapped[str] = mapped_column(String(64))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class CheckinAttempt(Base):
+    """Number of valid-format check-in requests per reservation and minute."""
+
+    __tablename__ = "m1_checkin_attempts"
+    reservation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("m1_reservations.id"), primary_key=True
+    )
+    minute: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer)
+
+
 class NotificationOutbox(Base):
-    """Notifications M1 wants sent. E's notification service delivers them (not built yet).
+    """Notifications the shared delivery worker collects through M1's HTTP interface.
 
     One row per (reservation, kind): reruns of the job never notify twice.
     """
@@ -170,3 +193,14 @@ class SeatRestriction(Base):
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     released_by: Mapped[str | None] = mapped_column(String(64))
     release_reason: Mapped[str | None] = mapped_column(String(64))
+
+
+class RestrictionReceipt(Base):
+    __tablename__ = "m1_restriction_receipts"
+    __table_args__ = (Index("ix_m1_restriction_receipts_source", "source", "source_id"),)
+
+    operation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    source: Mapped[str] = mapped_column(String(32))
+    source_id: Mapped[str] = mapped_column(String(36))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    result: Mapped[str] = mapped_column(String(16))

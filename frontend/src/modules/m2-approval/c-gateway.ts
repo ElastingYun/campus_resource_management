@@ -10,7 +10,10 @@ import type {
   RoomOptionsPage,
 } from "./models";
 import { parseRoomOptions, roomQuery } from "./room-options";
-import { parseIntegrationProgress } from "./integration-progress";
+import {
+  integrationLabel,
+  parseIntegrationProgress,
+} from "./integration-progress";
 import { isObject, isUuid } from "./c-session";
 import type { CSession, CSessionState } from "./c-session";
 import { M2HttpError, requestJson } from "./http";
@@ -21,20 +24,11 @@ const reviewLabels: Record<string, string> = {
   TIMED_OUT: "审批已超时",
   PASSED: "审批已通过",
 };
-const integrationLabels: Record<string, string> = {
-  NONE: "尚无占用意图",
-  APPLY_PENDING: "正在确认占用",
-  APPLY_UNKNOWN: "占用结果待确认",
-  APPLIED: "占用已确认",
-  APPLY_CONFLICT: "占用冲突",
-  RELEASE_PENDING: "正在确认释放",
-  RELEASE_UNKNOWN: "释放结果待确认",
-  RELEASED: "本申请来源已释放",
-};
 export interface CApplication {
   id: string;
   applicant_id: string;
   room_id: string;
+  room_name?: string | null;
   purpose: string;
   starts_at: string;
   ends_at: string;
@@ -60,6 +54,7 @@ export function parseApplication(value: unknown): CApplication {
     !isUuid(value.applicant_id) ||
     typeof value.room_id !== "string" ||
     !value.room_id ||
+    (value.room_name != null && typeof value.room_name !== "string") ||
     typeof value.purpose !== "string" ||
     !aware(value.starts_at) ||
     !aware(value.ends_at) ||
@@ -95,8 +90,7 @@ function toView(value: CApplication, rooms: RoomOption[]): ApplicationView {
     id: value.id,
     roomId: value.room_id,
     roomName:
-      rooms.find((room) => room.id === value.room_id)?.name ??
-      `教室 ${value.room_id}`,
+      value.room_name || rooms.find((room) => room.id === value.room_id)?.name || "教室名称暂不可用",
     purpose: value.purpose,
     startsAt: value.starts_at,
     endsAt: value.ends_at,
@@ -117,8 +111,7 @@ function toView(value: CApplication, rooms: RoomOption[]): ApplicationView {
         : "审批结果与占用生效分别确认，当前未确认本申请占用生效。",
     reviewLabel: reviewLabels[value.review_status] ?? "未知审批状态",
     integrationStatus: value.integration_status,
-    integrationLabel:
-      integrationLabels[value.integration_status] ?? "集成结果待确认",
+    integrationLabel: integrationLabel(value.integration_status),
     effective: value.effective,
     stepLabel: `${Math.min(value.step_index + 1, value.step_count)} / ${value.step_count}`,
     version: value.version,
@@ -136,6 +129,7 @@ interface PendingWrite {
 export interface CGatewayOptions {
   loadRooms?: (token: string) => Promise<RoomOption[]>;
   key?: () => string;
+  localMaintenance?: boolean;
 }
 export function createCGateway(
   session: CSession,
@@ -395,12 +389,18 @@ export function createCGateway(
     async detail(id: string): Promise<ApplicationDetails> {
       if (!isUuid(id)) throw new GatewayMessage("申请编号格式无效。");
       try {
+        const current = identity();
         const path = `/api/v1/m2/applications/${encodeURIComponent(id)}`;
-        const [record, actions, history] = await Promise.all([
-          call(path),
-          call(`${path}/actions`),
-          call(`${path}/history`),
+        const [record, actions, history, maintenance] = await Promise.all([
+          call(path, {}, current),
+          call(`${path}/actions`, {}, current),
+          call(`${path}/history`, {}, current),
+          options.localMaintenance
+            ? call(`/api/v1/local/applications/${encodeURIComponent(id)}/maintenance`, {}, current).catch(() => null)
+            : undefined,
         ]);
+        if (!sameSession(current, session.state.value))
+          throw new GatewayMessage("会话已变化，请重新载入申请。");
         const application = parseApplication(record);
         if (
           application.id !== id ||
@@ -416,30 +416,62 @@ export function createCGateway(
           !Array.isArray(history)
         )
           throw new GatewayMessage("详情或允许操作响应不符合 C-v1。");
-        const entries = history.map((item) => {
-          if (
-            !isObject(item) ||
-            !isUuid(item.id) ||
-            !isUuid(item.actor_id) ||
-            typeof item.decision !== "string" ||
-            typeof item.comment !== "string" ||
-            !aware(item.occurred_at)
+        const entries = history
+          .map((item): ApplicationDetails["history"][number] => {
+            if (
+              !isObject(item) ||
+              !isUuid(item.id) ||
+              !isUuid(item.actor_id) ||
+              typeof item.step_index !== "number" ||
+              !Number.isSafeInteger(item.step_index) ||
+              item.step_index < 0 ||
+              item.step_index >= application.step_count ||
+              (item.decision !== "APPROVE" && item.decision !== "REJECT") ||
+              typeof item.comment !== "string" ||
+              !aware(item.occurred_at)
+            )
+              throw new GatewayMessage("审批历史响应格式异常。");
+            return {
+              id: item.id,
+              stepIndex: item.step_index,
+              actorId: item.actor_id,
+              decision: item.decision,
+              comment: item.comment,
+              occurredAt: item.occurred_at,
+            };
+          })
+          .sort((first, second) => first.stepIndex - second.stepIndex);
+        const rejected = application.review_status === "REJECTED";
+        const completed = rejected || application.review_status === "PASSED";
+        if (
+          application.step_index >= application.step_count ||
+          entries.length !== application.step_index + (completed ? 1 : 0) ||
+          entries.some(
+            (entry, index) =>
+              entry.stepIndex !== index ||
+              entry.decision !==
+                (rejected && index === entries.length - 1
+                  ? "REJECT"
+                  : "APPROVE"),
           )
-            throw new GatewayMessage("审批历史响应格式异常。");
-          return {
-            id: item.id,
-            actorId: item.actor_id,
-            decision: item.decision,
-            comment: item.comment,
-            occurredAt: item.occurred_at,
-          };
-        });
+        )
+          throw new GatewayMessage(
+            "申请与审批历史已发生变化，请重新载入核对。",
+          );
         return {
           ...toView(application, rooms),
           version: Number(actions.version),
+          createdAt: application.created_at,
+          reviewStatus: application.review_status,
+          stepIndex: application.step_index,
+          revoked: application.revoked,
           allowedActions:
             actions.allowed_actions as ApplicationDetails["allowedActions"],
           history: entries,
+          ...(options.localMaintenance ? {
+            maintenanceBlocked: isObject(maintenance) && typeof maintenance.blocked === "boolean"
+              ? maintenance.blocked : null,
+          } : {}),
         };
       } catch (cause) {
         throw safeError(cause);
@@ -448,9 +480,14 @@ export function createCGateway(
     async integration(id: string) {
       if (!isUuid(id)) throw new GatewayMessage("申请编号格式无效。");
       try {
+        const current = identity();
         const value = await call(
           `/api/v1/m2/applications/${encodeURIComponent(id)}/integration`,
+          {},
+          current,
         );
+        if (!sameSession(current, session.state.value))
+          throw new GatewayMessage("会话已变化，请重新载入申请。");
         const progress = parseIntegrationProgress(value);
         if (progress.applicationId !== id)
           throw new GatewayMessage("占用进度与当前申请不一致，请重新载入。");
@@ -473,12 +510,12 @@ export function createCGateway(
         "节点决定",
       );
     },
-    async revoke(id, version) {
-      if (!isUuid(id) || !Number.isSafeInteger(version) || version < 1)
+    async revoke(id, version, reason) {
+      if (!isUuid(id) || !Number.isSafeInteger(version) || version < 1 || (reason?.length ?? 0) > 2000)
         throw new GatewayMessage("请刷新申请后再撤销。");
       return write(
         `/api/v1/m2/applications/${encodeURIComponent(id)}/revocations`,
-        { expected_version: version },
+        { expected_version: version, ...(reason?.trim() ? { reason } : {}) },
         "撤销",
       );
     },

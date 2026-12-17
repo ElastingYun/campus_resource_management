@@ -2,16 +2,20 @@ import { GatewayMessage } from "./models";
 import type { IntegrationProgress } from "./models";
 import { isObject, isUuid } from "./c-session";
 
-const statuses = [
-  "NONE",
-  "APPLY_PENDING",
-  "APPLY_UNKNOWN",
-  "APPLIED",
-  "APPLY_CONFLICT",
-  "RELEASE_PENDING",
-  "RELEASE_UNKNOWN",
-  "RELEASED",
-];
+const integrationLabels: Record<string, string> = {
+  NONE: "尚无占用意图",
+  APPLY_PENDING: "正在确认占用",
+  APPLY_UNKNOWN: "占用结果待确认",
+  APPLIED: "占用已确认",
+  APPLY_CONFLICT: "占用冲突",
+  RELEASE_PENDING: "正在确认释放",
+  RELEASE_UNKNOWN: "释放结果待确认",
+  RELEASED: "本申请来源已释放",
+};
+export const integrationLabel = (status: string) =>
+  Object.hasOwn(integrationLabels, status)
+    ? integrationLabels[status]
+    : "集成结果待确认";
 const states = [
   "PENDING",
   "RUNNING",
@@ -31,7 +35,7 @@ export function parseIntegrationProgress(value: unknown): IntegrationProgress {
     !integer(value.version, 1) ||
     !integer(value.generation, 0) ||
     typeof value.integration_status !== "string" ||
-    !statuses.includes(value.integration_status) ||
+    !Object.hasOwn(integrationLabels, value.integration_status) ||
     typeof value.effective !== "boolean" ||
     (value.effective && value.integration_status !== "APPLIED") ||
     !Array.isArray(value.operations)

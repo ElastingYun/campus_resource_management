@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCGateway, parseApplication } from "./c-gateway";
 import { createCSession } from "./c-session";
 import {
+  actor,
   application,
   applicationId,
   identity,
@@ -165,6 +166,91 @@ describe("C-v1 gateway contract", () => {
     await expect(
       createCGateway(setup()).detail!(applicationId),
     ).rejects.toThrow("不符合 C-v1");
+  });
+  it("maps server timestamps and orders approval history by its node number", async () => {
+    const submitted = application({
+      review_status: "PASSED",
+      step_index: 1,
+      version: 4,
+      updated_at: "2030-01-01T01:03:00Z",
+    });
+    const decision = (stepIndex: number, occurredAt: string, id: string) => ({
+      id,
+      step_index: stepIndex,
+      actor_id: actor,
+      decision: "APPROVE",
+      comment: "服务端审批意见",
+      occurred_at: occurredAt,
+    });
+    const earlier = decision(0, "2030-01-01T01:01:00Z", applicationId);
+    const later = decision(1, "2030-01-01T01:02:00Z", otherActor);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path) => {
+        if (String(path).endsWith("/actions"))
+          return json({
+            application_id: applicationId,
+            version: 4,
+            allowed_actions: [],
+          });
+        if (String(path).endsWith("/history")) return json([later, earlier]);
+        return json(submitted);
+      }),
+    );
+    const detail = await createCGateway(setup()).detail!(applicationId);
+    expect(detail.createdAt).toBe(submitted.created_at);
+    expect(
+      detail.history.map((entry) => [entry.stepIndex, entry.occurredAt]),
+    ).toEqual([
+      [0, earlier.occurred_at],
+      [1, later.occurred_at],
+    ]);
+  });
+  it("rejects a completed application with incomplete approval history", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path) => {
+        if (String(path).endsWith("/actions"))
+          return json({
+            application_id: applicationId,
+            version: 1,
+            allowed_actions: [],
+          });
+        if (String(path).endsWith("/history")) return json([]);
+        return json(application({ review_status: "PASSED", step_index: 1 }));
+      }),
+    );
+    await expect(
+      createCGateway(setup()).detail!(applicationId),
+    ).rejects.toThrow("申请与审批历史已发生变化");
+  });
+  it("discards a detail response that arrives after the authenticated session changes", async () => {
+    const session = setup();
+    let finishHistory!: (response: Response) => void;
+    const history = new Promise<Response>((resolve) => {
+      finishHistory = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path) => {
+        if (String(path).endsWith("/actions"))
+          return json({
+            application_id: applicationId,
+            version: 1,
+            allowed_actions: [],
+          });
+        if (String(path).endsWith("/history")) return history;
+        return json(application());
+      }),
+    );
+    const detail = createCGateway(session).detail!(applicationId);
+    session.state.value = {
+      accessToken: "other-session",
+      expiresAt: "2030-01-01Z",
+      identity: identity(otherActor),
+    };
+    finishHistory(json([]));
+    await expect(detail).rejects.toThrow("会话已变化");
   });
   it("uses server-provided actions and expected_version for decisions", async () => {
     const fetch = vi.fn(async (path, options) =>

@@ -126,6 +126,12 @@ export function createHttpResourceGateway(
                   : "资源服务暂不可用。";
       if (uncertain)
         message = "保存结果尚不确定，请先刷新列表核对，暂不要重复提交。";
+      if (write && (response.status === 409 || response.status === 422)) {
+        const problem = await response.json().catch(() => null);
+        const detail = problem?.error ?? problem?.detail;
+        if (["invalid_room_name", "duplicate_room_name", "invalid_department_prefix"].includes(detail?.code) &&
+            typeof detail.message === "string") message = detail.message;
+      }
       throw new ResourceMessage(message, uncertain, response.status);
     }
     try {

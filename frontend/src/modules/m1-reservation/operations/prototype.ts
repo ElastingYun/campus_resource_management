@@ -5,6 +5,12 @@ export function createPrototypeOperationsGateway(): OperationsGateway {
     mode: "prototype",
     currentActorId: () => "prototype-operator",
     capabilities: () => ({ operations: true, roomCode: true }),
+    async rooms() {
+      return [{ id: "2", name: "A101" }];
+    },
+    async seats(roomId) {
+      return roomId === "2" ? [{ id: "1", code: "A101-01" }] : [];
+    },
     async usage(date) {
       return {
         date,

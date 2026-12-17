@@ -7,7 +7,40 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.common.resources.models import Room, Seat
-from app.modules.m1_reservation.models import Reservation, SeatStateEvent
+from app.modules.m1_reservation import events
+from app.modules.m1_reservation.errors import M1Error
+from app.modules.m1_reservation.models import (
+    Reservation,
+    SeatStateEvent,
+    Violation,
+    ViolationCorrection,
+)
+
+
+def correct_violation(session, user, violation_id, reason, now):
+    row = session.execute(
+        select(Violation, Reservation)
+        .join(Reservation)
+        .where(Violation.id == violation_id)
+        .with_for_update(of=Violation)
+    ).one_or_none()
+    if row is None or not user.covers(row.Reservation.room_id):
+        raise M1Error(404, "violation_not_found", "违约记录不存在或不在授权范围内")
+    existing = session.get(ViolationCorrection, violation_id)
+    if existing is not None:
+        if existing.reason != reason or existing.actor_id != user.id:
+            raise M1Error(409, "violation_already_corrected", "该违约已由管理员更正")
+        return existing
+    correction = ViolationCorrection(
+        violation_id=violation_id,
+        reason=reason,
+        actor_id=user.id,
+        occurred_at=now,
+    )
+    session.add(correction)
+    events.record_reservation(session, row.Reservation, "violation_corrected", user.id, now)
+    session.commit()
+    return correction
 
 
 def daily_usage(session: Session, day: date, tz: ZoneInfo) -> list[dict]:
@@ -42,6 +75,7 @@ def daily_usage(session: Session, day: date, tz: ZoneInfo) -> list[dict]:
             {
                 "room_id": room.id,
                 "room_code": room.code,
+                "room_name": room.name,
                 "seat_count": seat_counts.get(room.id, 0),
                 "reservations": {
                     s: counts.get(s, (0, 0.0))[0]
@@ -53,6 +87,18 @@ def daily_usage(session: Session, day: date, tz: ZoneInfo) -> list[dict]:
             }
         )
     return report
+
+
+def room_options(session: Session, room_ids: frozenset[int] | None):
+    query = select(Room.id, Room.name).order_by(Room.name, Room.id)
+    if room_ids is not None:
+        query = query.where(Room.id.in_(room_ids))
+    return session.execute(query).all()
+
+
+def seat_options(session: Session, room_id: int):
+    query = select(Seat.id, Seat.code).where(Seat.room_id == room_id).order_by(Seat.code)
+    return session.execute(query).all()
 
 
 def seat_events(

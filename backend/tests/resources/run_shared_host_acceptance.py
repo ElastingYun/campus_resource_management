@@ -106,9 +106,9 @@ def run() -> int:
                 json.dumps(
                     {
                         "permissions": {
-                            "read": "synthetic.resource.read",
-                            "manage": "synthetic.resource.manage",
-                            "create_rooms": "synthetic.resource.create",
+                            "read": "resources.read",
+                            "manage": "resources.manage",
+                            "create_rooms": "resources.create",
                         },
                         "room_options_permission": "m2.submit",
                         "new_room": {
@@ -162,7 +162,11 @@ def run() -> int:
                         time.sleep(0.1)
                     else:
                         raise RuntimeError("Actual C/B host readiness timed out")
-                http_environment = dict(os.environ, VITE_B_RESOURCE_ACCEPTANCE_ORIGIN=origin)
+                http_environment = dict(
+                    os.environ,
+                    VITE_B_RESOURCE_ACCEPTANCE_ORIGIN=origin,
+                    VITE_CAMPUS_LOCAL_SYSTEM="1",
+                )
                 result = subprocess.run(
                     [
                         "npm",

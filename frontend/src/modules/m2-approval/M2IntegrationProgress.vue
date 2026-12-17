@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
+import { integrationLabel } from "./integration-progress";
 import { GatewayMessage } from "./models";
 import type { ApplicationDetails, IntegrationProgress } from "./models";
 const props = defineProps<{
   application: ApplicationDetails;
   loadProgress: (id: string) => Promise<IntegrationProgress>;
+  hideRefresh?: boolean;
 }>();
 const progress = ref<IntegrationProgress>(),
   loading = ref(false),
@@ -26,12 +28,34 @@ const diagnostic = (code: string | null) =>
       : code === null
         ? "暂无诊断码"
         : "未识别的诊断码，请联系维护者核查";
+const currentOperations = computed(() => {
+  const value = progress.value;
+  return (
+    value?.operations.filter(
+      (operation) => operation.generation === value.generation,
+    ) ?? []
+  );
+});
+const summary = computed(() => {
+  const value = progress.value;
+  if (!value) return "";
+  const confirmed = currentOperations.value.find(
+    (operation) => operation.state === "DONE",
+  );
+  if (value.integrationStatus === "APPLIED")
+    return value.effective && confirmed?.kind === "APPLY"
+      ? "服务端已确认生效"
+      : "尚未确认生效";
+  if (value.integrationStatus === "RELEASED")
+    return confirmed?.kind === "RELEASE"
+      ? "本申请来源已释放"
+      : "释放结果待确认";
+  return value.integrationStatus === "NONE"
+    ? "尚未确认生效"
+    : integrationLabel(value.integrationStatus);
+});
 const needsAttention = computed(() =>
-  progress.value?.operations.some(
-    (operation) =>
-      operation.generation === progress.value?.generation &&
-      operation.state === "ATTENTION",
-  ),
+  currentOperations.value.some((operation) => operation.state === "ATTENTION"),
 );
 async function refresh() {
   const sequence = ++request,
@@ -82,13 +106,21 @@ onUnmounted(() => {
   <section class="integration-progress" aria-label="占用处理进度">
     <div class="progress-heading">
       <h4>占用处理进度</h4>
-      <button class="secondary" :disabled="loading" @click="refresh">
+      <button
+        v-if="!hideRefresh"
+        class="secondary"
+        :disabled="loading"
+        @click="refresh"
+      >
         刷新占用进度
       </button>
     </div>
     <p v-if="loading" role="status">正在查询占用处理进度…</p>
     <p v-else-if="error" role="alert">{{ error }}</p>
     <template v-else-if="progress">
+      <p>
+        <strong>{{ summary }}</strong>
+      </p>
       <p class="muted">
         当前意图：第 {{ progress.generation }} 代 · 申请版本
         {{ progress.version }}

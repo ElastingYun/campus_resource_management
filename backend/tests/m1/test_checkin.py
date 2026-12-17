@@ -71,6 +71,20 @@ def test_check_in_window_boundaries(client, clock, seeded):
     assert _check_in(client, rid, code).status_code == 200
 
 
+def test_checkin_failure_budget_resets_at_next_minute(client, clock, seeded):
+    rid = _booked(client, seeded)
+    valid = _code(client, seeded["rooms"]["LIB-101"])
+    invalid = "000000" if valid != "000000" else "000001"
+    clock.set(local(2, 9, 55))
+    for _ in range(5):
+        assert _check_in(client, rid, invalid).status_code == 422
+    declined = _check_in(client, rid, valid)
+    assert declined.status_code == 429
+    assert declined.json()["error"]["code"] == "checkin_rate_limited"
+    clock.set(local(2, 9, 56))
+    assert _check_in(client, rid, valid).status_code == 200
+
+
 def test_check_in_deadline_is_exclusive_at_fifteen_minutes(client, clock, seeded):
     room = seeded["rooms"]["LIB-101"]
     on_time = _booked(client, seeded)

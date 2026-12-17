@@ -41,6 +41,7 @@ class AuthService:
         settings: AuthSettings,
         clock: Callable = utcnow,
         access_policy: Callable | None = None,
+        managed_permissions: frozenset[str] = frozenset(),
     ):
         self.database, self.audit, self.settings, self.clock = (
             database,
@@ -50,6 +51,7 @@ class AuthService:
         )
         self.hasher = PasswordHasher()
         self.access_policy = access_policy
+        self.managed_permissions = managed_permissions
         self._dummy_hash = self.hasher.hash(secrets.token_urlsafe(32))
 
     def _principal(self, conn, user_id: UUID) -> Principal:
@@ -75,6 +77,18 @@ class AuthService:
             frozenset(user["room_ids"]),
             user["all_rooms"],
         )
+
+    def staff_for_room(self, permission: str, room_id: str) -> list[dict]:
+        with self.database.transaction() as conn:
+            return conn.execute(
+                """SELECT u.id::text AS id, u.username FROM c_users u
+                   WHERE u.enabled AND (u.all_rooms OR %s=ANY(u.room_ids))
+                     AND EXISTS (SELECT 1 FROM c_user_roles ur
+                         JOIN c_roles r ON r.name=ur.role_name
+                         WHERE ur.user_id=u.id AND %s=ANY(r.permissions))
+                   ORDER BY u.username""",
+                (room_id, permission),
+            ).fetchall()
 
     def login(self, username: str, password: str, *, client_key: str, request_id: str):
         now = aware(self.clock())
@@ -302,7 +316,10 @@ class AuthService:
             if {row["name"] for row in roles} != set(role_names):
                 raise ServiceError(422, "UNKNOWN_ROLE", "包含未定义的角色")
             delegated = {permission for row in roles for permission in row["permissions"]}
-            if not delegated.issubset(principal.permissions):
+            available = principal.permissions | (
+                self.managed_permissions if principal.all_rooms else frozenset()
+            )
+            if not delegated.issubset(available):
                 raise ServiceError(403, "DELEGATION_FORBIDDEN", "不能授予自身不具备的权限")
             old_roles = [
                 row["role_name"]

@@ -11,13 +11,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.common.resources.models import Room
 from app.modules.m1_reservation import events, repository
 from app.modules.m1_reservation.errors import M1Error
 from app.modules.m1_reservation.identity import CurrentUser
-from app.modules.m1_reservation.models import Reservation
+from app.modules.m1_reservation.models import CheckinAttempt, Reservation
 from app.modules.m1_reservation.settings import load_settings
 
 
@@ -87,9 +88,28 @@ def check_in(
         )
     if now >= closes_at:
         raise M1Error(409, "checkin_closed", "已超过签到截止时间")
+    if repository.restrictions_in_effect(
+        session, [reservation.room_id], now, now + timedelta(microseconds=1)
+    ):
+        raise M1Error(409, "seat_restricted", "教室已下架，暂不能签到")
 
+    attempts = session.scalar(
+        insert(CheckinAttempt)
+        .values(
+            reservation_id=reservation_id, minute=now.replace(second=0, microsecond=0), attempts=1
+        )
+        .on_conflict_do_update(
+            index_elements=[CheckinAttempt.reservation_id, CheckinAttempt.minute],
+            set_={"attempts": CheckinAttempt.attempts + 1},
+            where=CheckinAttempt.attempts < 5,
+        )
+        .returning(CheckinAttempt.attempts)
+    )
+    if attempts is None:
+        raise M1Error(429, "checkin_rate_limited", "本分钟签到尝试已达上限，请稍后重试")
     expected = daily_code(secret, reservation.room_id, now.astimezone(tz).date())
     if not hmac.compare_digest(code.strip().encode(), expected.encode()):
+        session.commit()
         raise M1Error(422, "invalid_checkin_code", "签到码不正确或已过期")
 
     reservation.status = "checked_in"

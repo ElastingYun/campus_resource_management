@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { login, beginRoom, save } from "./helpers";
+import { login, save } from "./helpers";
 
 test("shared App persists room and seat edits and shares one C login with M2", async ({
   page,
@@ -15,7 +15,9 @@ test("shared App persists room and seat edits and shares one C login with M2", a
   await page.goto("/#resources");
   await login(page);
   const code = `B-HOST-${info.project.name}-CRUD`;
-  await beginRoom(page, code);
+  await page.getByRole("button", { name: "新增教室", exact: true }).click();
+  await page.locator("#room-name").fill(code);
+  await page.locator("#room-location").fill("隔离测试区");
   await save(page, "POST", "/rooms");
   await page.getByRole("button", { name: "编辑教室", exact: true }).click();
   await page.locator("#room-name").fill("共享入口持久教室");
@@ -28,13 +30,14 @@ test("shared App persists room and seat edits and shares one C login with M2", a
     .click();
   await page.locator("#seat-outlet").selectOption("rail");
   await save(page, "PATCH", /\/seats\/\d+$/);
-  const navigation = page.getByRole("navigation", { name: "业务导航" });
+  const navigation = page.getByRole("navigation", { name: "模块导航" });
   await navigation
-    .getByRole("link", { name: "整教室申请与审批", exact: true })
+    .getByRole("link", { name: "整室申请", exact: true })
     .click();
   await expect(
     page.getByRole("button", { name: "退出登录", exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "申请与审批" })).toBeVisible();
   await expect(page.getByLabel("密码", { exact: true })).toHaveCount(0);
   await navigation.getByRole("link", { name: "资源管理", exact: true }).click();
   await expect(page.locator(".room-choice").first()).toBeVisible();
@@ -119,15 +122,17 @@ test("shared App response loss survives home navigation, unload cancellation and
     await route.abort("failed");
   });
   const code = `B-HOST-${info.project.name}-LOST`;
-  await beginRoom(page, code);
+  await page.getByRole("button", { name: "新增教室", exact: true }).click();
+  await page.locator("#room-name").fill(code);
+  await page.locator("#room-location").fill("隔离测试区");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByText(/原资源操作仍待核对/)).toContainText(code);
   await page
     .getByRole("button", { name: "关闭表单并核对列表", exact: true })
     .click();
   await page
-    .getByRole("navigation", { name: "业务导航" })
-    .getByRole("link", { name: "平台首页", exact: true })
+    .getByRole("navigation", { name: "模块导航" })
+    .getByRole("link", { name: "身份选择", exact: true })
     .click();
   await expect(page.locator(".resource-workspace")).toHaveCount(0);
   let guarded = false;
@@ -137,7 +142,8 @@ test("shared App response loss survives home navigation, unload cancellation and
   });
   await page.reload({ timeout: 3000 }).catch(() => null);
   expect(guarded).toBe(true);
-  await page.getByRole("link", { name: "打开资源管理", exact: true }).click();
+  await page.getByRole("link", { name: /管理员工作台/ }).click();
+  await page.getByRole("link", { name: "管理教室上架与停用" }).click();
   await expect(page.getByText(/原资源操作仍待核对/)).toContainText(code);
   await page.locator("#room-search").fill(code);
   await page
@@ -187,16 +193,12 @@ test("server logout makes a resource 401 clear the shared session in both worksp
     .getByRole("button", { name: "查询", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "登录资源管理", exact: true }),
+    page.getByRole("heading", { name: "管理员登录", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("会话已失效，请重新登录。", { exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole("navigation", { name: "业务导航" })
-    .getByRole("link", { name: "整教室申请与审批", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "登录申请工作台", exact: true }),
-  ).toBeVisible();
+  await page.goto("/#m2");
+  await expect(page.getByRole("heading", { name: "管理员登录" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "新建申请" })).toHaveCount(0);
 });

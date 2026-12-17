@@ -57,14 +57,16 @@ export function createHttpOperationsGateway(options: {
   async function send<T>(
     url: string,
     actorId: string,
-    permission: string,
+    permission: string | readonly string[],
     parse: (value: unknown) => T,
     signal?: AbortSignal,
   ): Promise<T> {
     const current = session();
     if (!current || current.subjectId !== actorId)
       throw new OperationsError("请先登录或使用原账号查询。");
-    if (!current.permissions.includes(permission))
+    const allowed = (permissions: readonly string[]) =>
+      typeof permission === "string" ? permissions.includes(permission) : permission.some((item) => permissions.includes(item));
+    if (!allowed(current.permissions))
       throw new OperationsError("当前账号没有此查看权限。");
     const controller = new AbortController(),
       abort = () => controller.abort();
@@ -106,7 +108,7 @@ export function createHttpOperationsGateway(options: {
       if (
         controller.signal.aborted ||
         latest?.subjectId !== actorId ||
-        !latest.permissions.includes(permission)
+        !allowed(latest.permissions)
       )
         throw new OperationsError("账号或权限已变化，请重新查询。");
       return result;
@@ -127,6 +129,15 @@ export function createHttpOperationsGateway(options: {
         !!codeTimeZone &&
         (session()?.permissions.includes(CODE_PERMISSION) ?? false),
     }),
+    rooms(actorId, signal) {
+      return send("/api/v1/m1/ops/rooms", actorId, [OPS_PERMISSION, CODE_PERMISSION], (value) =>
+        optionsList(value, (item) => ({ id: identifier(item.id), name: text(item.name) })), signal);
+    },
+    async seats(roomId, actorId, signal) {
+      if (!isIdentifier(roomId)) throw new OperationsError("请先选择自习室。");
+      return send(`/api/v1/m1/ops/rooms/${roomId}/seats`, actorId, OPS_PERMISSION, (value) =>
+        optionsList(value, (item) => ({ id: identifier(item.id), code: text(item.code) })), signal);
+    },
     async usage(date, actorId, signal) {
       if (!isDate(date)) throw new OperationsError("请选择有效日期。");
       return send(
@@ -152,6 +163,7 @@ export function createHttpOperationsGateway(options: {
             return {
               id: identifier(row.room_id),
               code: text(row.room_code),
+              ...(row.room_name === undefined ? {} : { name: text(row.room_name) }),
               seats: nonnegative(row.seat_count, true),
               reservations: {
                 booked: counts.booked as number,
@@ -252,6 +264,12 @@ export function createHttpOperationsGateway(options: {
     },
   };
 }
+function optionsList<T extends { id: string }>(value: unknown, parse: (item: Record<string, unknown>) => T): T[] {
+  if (!Array.isArray(value)) throw new Error("invalid options");
+  const items = value.map((item) => parse(object(item)));
+  if (new Set(items.map((item) => item.id)).size !== items.length) throw new Error("duplicate options");
+  return items;
+}
 export function createUnconfiguredOperationsGateway(): OperationsGateway {
   const unavailable = async (): Promise<never> => {
     throw new OperationsError("运营接口尚未接入。");
@@ -260,6 +278,8 @@ export function createUnconfiguredOperationsGateway(): OperationsGateway {
     mode: "unconfigured",
     currentActorId: () => null,
     capabilities: () => ({ operations: false, roomCode: false }),
+    rooms: unavailable,
+    seats: unavailable,
     usage: unavailable,
     events: unavailable,
     roomCode: unavailable,

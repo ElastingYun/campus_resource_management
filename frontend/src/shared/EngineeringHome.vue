@@ -54,7 +54,6 @@ onMounted(checkHealth);
         <span>M1</span>
         <h2>自习座位预约</h2>
         <p>搜索座位、预约、签到与使用记录。</p>
-        <small>业务未接入</small>
         <p><a href="#seat-search-prototype">座位查询演示 →</a></p>
         <a href="#seat-search">打开座位查询</a>
         <p><a href="#resources-prototype">教室与座位管理演示 →</a></p>
@@ -64,7 +63,6 @@ onMounted(checkHealth);
         <span>M2</span>
         <h2>整教室申请与审批</h2>
         <p>提交教室申请，跟踪审批与占用结果。</p>
-        <small>业务未接入 · D 负责前端</small>
         <p><a href="#m2-prototype">查看交互原型 →</a></p>
         <a href="#m2">打开申请工作台</a>
       </section>
@@ -72,7 +70,7 @@ onMounted(checkHealth);
         <span>M3</span>
         <h2>物业报修工单</h2>
         <p>故障上报、维修进度与验收评价。</p>
-        <small>业务未接入</small>
+        <a href="#repairs">打开报修工作台</a>
       </section>
     </div>
     <footer>开发与演示使用合成数据。业务规则和接口由团队评审确认。</footer>

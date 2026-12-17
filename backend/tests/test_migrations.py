@@ -6,8 +6,10 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.pool import NullPool
 
 # Import every model module so Base.metadata describes the full schema.
+import app.common.notifications.local  # noqa: F401
 import app.common.resources.models  # noqa: F401
 import app.modules.m1_reservation.models  # noqa: F401
+import app.modules.m3_repair.tables  # noqa: F401
 from app.common.auth.database import Database
 from app.database import Base
 from app.modules.m2_approval.migrate import OWNED_TABLES, verify_schema

@@ -6,6 +6,22 @@ from tests.m1.conftest import auth, local
 URL = "/api/v1/m1/seats/availability"
 
 
+def test_lists_rooms_before_seat_search_with_department_scope(client, seeded, engine):
+    url = "/api/v1/m1/rooms"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=auth(perms=("m1:ops:view",))).status_code == 403
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE rooms SET enabled = false WHERE code = 'LIB-101'"))
+    public_rooms = {row["code"]: row for row in client.get(url, headers=auth()).json()}
+    assert set(public_rooms) == {"A-201"}
+    assert client.get(url, headers=auth(department="math")).json() == list(public_rooms.values())
+    own_rooms = {row["code"]: row for row in client.get(url, headers=auth(department="cs")).json()}
+    room = own_rooms.pop("CS-305")
+    assert room["id"] == seeded["rooms"]["CS-305"]
+    assert room["access_scope"] == "department" and room["department_id"] == "cs"
+    assert own_rooms == public_rooms
+
+
 def _query(client, start, hours=2, headers=None, **params):
     params = {"start_at": start.isoformat(), "hours": hours, **params}
     return client.get(URL, params=params, headers=headers or auth())

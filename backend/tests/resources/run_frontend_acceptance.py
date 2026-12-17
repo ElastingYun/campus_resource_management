@@ -82,14 +82,15 @@ def initialize(uri: str, *, migrated: bool = False) -> None:
             AuditService(database),
             AuthSettings(timedelta(minutes=10), timedelta(minutes=5), 30),
         )
-        management = frozenset(
-            {"synthetic.resource.read", "synthetic.resource.manage", "synthetic.resource.create"}
-        )
+        prefix = "resources" if migrated else "synthetic.resource"
+        read = frozenset({f"{prefix}.read"})
+        management = read | {f"{prefix}.manage", f"{prefix}.create"}
+        manager = management | {"m2.submit"} if migrated else management
         for name, permissions, all_rooms in (
-            ("b-manager", management, True),
-            ("b-reader", frozenset({"synthetic.resource.read"}), False),
+            ("b-manager", manager, True),
+            ("b-reader", read, False),
             ("b-scoped", management, False),
-            ("b-service", frozenset({"synthetic.resource.read"}), True),
+            ("b-service", read, True),
         ):
             auth.provision_user(
                 username=name,
@@ -138,16 +139,9 @@ def run_browser(
     environment.pop("VITE_B_RESOURCE_ACCEPTANCE_ORIGIN", None)
     environment.pop("B_RESOURCE_BROWSER_CHANNEL", None)
     environment.pop("B_RESOURCE_HOST_ACCEPTANCE", None)
-    environment.pop("VITE_RESOURCE_PERMISSIONS", None)
     if shared_host:
         environment["B_RESOURCE_HOST_ACCEPTANCE"] = "1"
-        environment["VITE_RESOURCE_PERMISSIONS"] = json.dumps(
-            {
-                "read": "synthetic.resource.read",
-                "manage": "synthetic.resource.manage",
-                "create_rooms": "synthetic.resource.create",
-            }
-        )
+        environment["VITE_CAMPUS_LOCAL_SYSTEM"] = "1"
     if channel:
         environment["B_RESOURCE_BROWSER_CHANNEL"] = channel
     process = None
@@ -201,14 +195,7 @@ def run_browser(
             stop(process)
 
 
-def run(
-    source: Path,
-    frontend: Path,
-    browser: bool = False,
-    channel: str | None = None,
-    *,
-    shared_host: bool = False,
-) -> int:
+def run(source: Path, frontend: Path, browser: bool = False, channel: str | None = None) -> int:
     import httpx
     import pgserver
     import psycopg
@@ -284,7 +271,7 @@ def run(
                 )
             if result.returncode or not browser:
                 return result.returncode
-            return run_browser(frontend, origin, Path(temporary), channel, shared_host=shared_host)
+            return run_browser(frontend, origin, Path(temporary), channel)
         finally:
             stop(process)
             server.cleanup()
@@ -302,11 +289,6 @@ if __name__ == "__main__":
         "--browser", action="store_true", help="Also run actual desktop/mobile Chromium"
     )
     parser.add_argument(
-        "--shared-host",
-        action="store_true",
-        help="Test the actual shared App with the pinned backend",
-    )
-    parser.add_argument(
         "--browser-channel",
         choices=["chrome"],
         help="Use an installed Chrome; default uses Playwright Chromium",
@@ -314,14 +296,11 @@ if __name__ == "__main__":
     arguments = parser.parse_args()
     if arguments.browser_channel and not arguments.browser:
         parser.error("--browser-channel requires --browser")
-    if arguments.shared_host and not arguments.browser:
-        parser.error("--shared-host requires --browser")
     raise SystemExit(
         run(
             arguments.combined_source.resolve(),
             arguments.frontend.resolve(),
             arguments.browser,
             arguments.browser_channel,
-            shared_host=arguments.shared_host,
         )
     )

@@ -34,6 +34,7 @@
 
 | 方法与路径 | 说明 | 成功 | 主要错误码 |
 | --- | --- | --- | --- |
+| `GET /rooms` | 查询已上架的普通教室和本院专用自习室，按教室编号排序。返回数组，每项含 `id`、`code`、`name`、`access_scope`、`department_id`。学生可在选择预约时段之前读取 | 200 | 401、403 |
 | `GET /seats/availability` | 查询某时段座位可用性。参数：`start_at`、`hours`，可选 `room_id`、`outlet_type`（`none`/`fixed`/`rail`）、`has_outlet`、`only_available` | 200 | `not_whole_hour`、`invalid_duration`、`start_not_in_future`、`beyond_booking_horizon`（均为 422） |
 | `POST /reservations` | 预约。体：`{seat_id, start_at, hours}`；可带 `Idempotency-Key` | 201；同键重放返回 200 和原预约 | 上述 422；`outside_opening_hours` 422；`department_restricted` 403；`seat_not_found` 404；`seat_conflict`、`seat_restricted`、`seat_disabled`、`room_disabled`、`user_overlap`、`idempotency_key_reused` 409 |
 | `GET /reservations/me` | 本人预约历史，按开始时间倒序。可选 `status`、`limit`（≤200）、`offset` | 200 | — |
@@ -60,6 +61,8 @@
 | 方法与路径 | 权限 | 说明 |
 | --- | --- | --- |
 | `GET /rooms/{room_id}/checkin-code` | `m1:checkin_code:view` | 返回 `{room_id, date, code, valid_until}`。码为 6 位数字，按业务时区每天零点更换；二维码可以直接编码这串数字 |
+| `GET /ops/rooms` | `m1:ops:view` 或 `m1:checkin_code:view` | 返回当前账号范围内的自习室选项 `{id, name}` |
+| `GET /ops/rooms/{room_id}/seats` | `m1:ops:view` | 返回授权教室内的座位选项 `{id, code}` |
 | `GET /ops/usage?date=YYYY-MM-DD` | `m1:ops:view` | 按教室汇总：各状态预约数、已签到座位小时、容量座位小时、利用率。**只有汇总，没有学生个人信息** |
 | `GET /ops/seat-events?room_id=&seat_id=&limit=` | `m1:ops:view` | 座位状态追溯：每条写入的来源（`m1_reservation`/`m2_approval`/`m3_repair`）、来源 ID、动作、时间。服务账号和系统任务显示 `actor_id`，学生显示为 `null` |
 | `PUT /settings` | `m1:settings:manage` | 部分更新参数，越界或未知键返回 422 |

@@ -51,6 +51,9 @@ class ComponentRuntime:
                 auth.max_attempts,
             ),
             access_policy=self._access if configuration.access_management else None,
+            managed_permissions=frozenset(configuration.access_management.managed_permissions)
+            if configuration.access_management
+            else frozenset(),
         )
         self._tokens = {"resources": self._token(configuration.resources)}
         if configuration.m1:
@@ -71,6 +74,7 @@ class ComponentRuntime:
             flow.deadline_inclusive,
             flow.require_rejection_reason,
             flow.allow_revocation,
+            flow.campus_policy,
         )
         self.approval = ApprovalService(
             self.database,
@@ -98,6 +102,9 @@ class ComponentRuntime:
                     timedelta(seconds=remote.lease_seconds),
                     timedelta(seconds=remote.retry_delay_seconds),
                     remote.max_attempts,
+                    tuple(timedelta(minutes=value) for value in (1, 5, 15))
+                    if flow.campus_policy
+                    else (),
                 ),
             )
         self.task = None
@@ -145,10 +152,26 @@ class ComponentRuntime:
             raise ServiceError(403, "DEPARTMENT_DENIED", "不满足该教室的申请资格")
         if starts_at < now + timedelta(seconds=rules.minimum_notice_seconds):
             raise ServiceError(422, "START_TOO_EARLY", "不满足申请提前量要求")
+        if rules.max_notice_seconds is not None and starts_at > now + timedelta(
+            seconds=rules.max_notice_seconds
+        ):
+            raise ServiceError(422, "START_TOO_FAR", "超出可申请日期范围")
+        if ends_at - starts_at < timedelta(seconds=rules.min_duration_seconds):
+            raise ServiceError(422, "DURATION_TOO_SHORT", "申请时长低于配置下限")
         if rules.max_duration_seconds is not None and ends_at - starts_at > timedelta(
             seconds=rules.max_duration_seconds
         ):
             raise ServiceError(422, "DURATION_EXCEEDED", "申请时长超出配置上限")
+        if rules.enforce_opening_hours:
+            if room.open_time is None or room.close_time is None:
+                raise ServiceError(503, "RESOURCE_UNAVAILABLE", "暂时无法确认教室开放时间")
+            start, end = (
+                value.astimezone(ZoneInfo(rules.timezone)) for value in (starts_at, ends_at)
+            )
+            if start.date() != end.date() or not (
+                room.open_time <= start.time() < end.time() <= room.close_time
+            ):
+                raise ServiceError(422, "ROOM_CLOSED", "申请时段超出教室开放时间")
         if rules.time_granularity_seconds is not None:
             zone = ZoneInfo(rules.timezone)
             for value in (starts_at, ends_at):
@@ -159,6 +182,11 @@ class ComponentRuntime:
 
     def _access(self, actor, target, desired):
         policy = self.configuration.access_management
+        if policy.managed_permissions:
+            if target["subject_id"] == str(actor.subject_id) or {"admin", "resources-service"} & (
+                set(target["role_names"]) | set(desired["role_names"])
+            ):
+                return False
         if policy.same_department_only and actor.department_id != target["department_id"]:
             return False
         if actor.all_rooms:

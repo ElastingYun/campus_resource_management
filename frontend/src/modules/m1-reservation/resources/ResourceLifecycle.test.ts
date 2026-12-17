@@ -89,7 +89,7 @@ describe("B resource actual component lifecycle", () => {
     remove(first);
     const returned = await view(gateway, session);
     expect(returned.text()).toContain("原资源操作仍待核对");
-    expect(returned.text()).toContain("NEW");
+    expect(returned.text()).toContain("新示例");
     expect(button(returned, "新增教室").attributes("disabled")).toBeDefined();
     expect(gateway.createRoom).toHaveBeenCalledTimes(1);
     expect(returned.findAll(".room-choice").length).toBeGreaterThan(0);
@@ -113,7 +113,7 @@ describe("B resource actual component lifecycle", () => {
     await flushPromises();
     const returned = await view(gateway, session);
     expect(returned.text()).toContain("教室已保存");
-    expect(returned.text()).toContain("NEW");
+    expect(returned.text()).toContain("新示例");
     expect(gateway.createRoom).toHaveBeenCalledTimes(1);
   });
   it("hides the original account draft and restores its unknown flow on return", async () => {

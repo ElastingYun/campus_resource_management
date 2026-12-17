@@ -35,7 +35,7 @@ describe("B resource workspace", () => {
   it("loads synthetic rooms and seats with an explicit demo boundary", async () => {
     const { wrapper } = await setup();
     expect(wrapper.text()).toContain("合成数据演示");
-    expect(wrapper.text()).toContain("示例自习室 A101");
+    expect(wrapper.text()).toContain("A101");
     expect(wrapper.findAll("tbody tr")).toHaveLength(2);
     expect(wrapper.text()).toContain("固定插座");
     expect(wrapper.text()).toContain("不代表某个时段可以预约");
@@ -163,10 +163,10 @@ describe("B resource workspace", () => {
     const { wrapper } = await setup(gateway);
     const second = wrapper
       .findAll(".room-choice")
-      .find((item) => item.text().includes("B201"))!;
+      .find((item) => item.text().includes("CS201"))!;
     await second.trigger("click");
     await flushPromises();
-    expect(wrapper.get("#seat-list-title").text()).toContain("B201");
+    expect(wrapper.get("#seat-list-title").text()).toContain("CS201");
     finishOld({
       items: [
         {

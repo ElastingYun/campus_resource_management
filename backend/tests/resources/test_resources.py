@@ -16,7 +16,7 @@ from app.modules.resources.tables import metadata, rooms, seats
 
 
 @pytest.fixture
-def resource_api(audit_store):
+def resource_api(audit_store, request):
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -61,7 +61,13 @@ def resource_api(audit_store):
             actor_dependency=actor,
             session_dependency=session,
             audit_sink=audit,
-            new_room_settings=NewRoomSettings(time(8), time(22), "campus", True),
+            new_room_settings=NewRoomSettings(
+                time(8),
+                time(22),
+                "campus",
+                True,
+                standard_room_names=getattr(request, "param", False),
+            ),
         )
     )
     with TestClient(application) as client:
@@ -80,6 +86,29 @@ def new_room(client, code="ROOM-A"):
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+@pytest.mark.parametrize("resource_api", [True], indirect=True)
+def test_standard_names_match_department_prefixes_and_are_unique(resource_api):
+    client, _, _ = resource_api
+    path = "/api/v1/resources/rooms"
+    for dept, name in (("physics", "PHYS201"), ("literature", "LIT201"), ("chemistry", "CHEM201")):
+        draft = {
+            "code": name,
+            "name": name,
+            "location": "学院楼",
+            "access_scope": "department",
+            "department_id": dept,
+        }
+        response = client.post(path, json=draft)
+        assert response.status_code == 201, response.text
+        assert (
+            client.post(path, json={**draft, "code": f"{name}-duplicate"}).json()["detail"]["code"]
+            == "duplicate_room_name"
+        )
+    invalid = client.post(path, json={"code": "C201", "name": "C201", "location": "教学楼"})
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"]["code"] == "invalid_room_name"
 
 
 def test_create_query_edit_persist_and_audit(resource_api):
@@ -216,7 +245,13 @@ def test_stale_update_and_immutable_fields(resource_api):
     stale = client.patch(endpoint, json={"name": "lost", "expected_revision": room["revision"]})
     assert stale.status_code == 409 and stale.json()["detail"]["code"] == "stale_revision"
     assert client.get(endpoint).json()["name"] == "first"
-    for changes in ({}, {"name": None}, {"enabled": False}, {"id": "99"}, {"open_time": "10:00"}):
+    for changes in (
+        {},
+        {"name": None},
+        {"id": "99"},
+        {"open_time": "23:00"},
+        {"access_scope": "department"},
+    ):
         assert (
             client.patch(
                 endpoint,
@@ -227,6 +262,16 @@ def test_stale_update_and_immutable_fields(resource_api):
             ).status_code
             == 422
         )
+    updated = client.patch(
+        endpoint,
+        json={
+            "expected_revision": first.json()["revision"],
+            "enabled": False,
+            "open_time": "10:00",
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["enabled"] is False and updated.json()["open_time"] == "10:00:00"
 
 
 def test_permission_checks_and_room_scope(resource_api):
