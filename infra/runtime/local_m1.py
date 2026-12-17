@@ -74,11 +74,12 @@ def create_app():
     @application.get(
         "/api/v1/local/notification-outbox", dependencies=[Depends(job_identity)]
     )
-    def pending_notifications():
+    def pending_notifications(after_id: int = 0):
         with Session(application.state.engine) as session:
             rows = session.scalars(
                 select(NotificationOutbox)
                 .where(NotificationOutbox.dispatched_at.is_(None))
+                .where(NotificationOutbox.id > after_id)
                 .order_by(NotificationOutbox.id)
                 .limit(100)
             )

@@ -9,11 +9,11 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.common.notifications.local import (
-    M1_SUBJECTS,
     M2_SUBJECTS,
     M3_SUBJECTS,
     deliver,
     enqueue,
+    enqueue_m1_events,
 )
 from app.modules.m3_repair.tables import (
     ticket_escalations,
@@ -28,24 +28,6 @@ REPAIR_DEADLINES = {
     "REPAIRING": ("COMPLETE", 72, "m3.start"),
     "AWAITING_ACCEPTANCE": ("ACCEPT", 24, "m3.accept"),
 }
-
-
-def _m1_events(session, recipients, now, client):
-    pending = client.get("/api/v1/local/notification-outbox")
-    pending.raise_for_status()
-    acknowledged = []
-    for row in pending.json():
-        if row["kind"] in M1_SUBJECTS and row["user_id"] in recipients:
-            enqueue(
-                session,
-                f"m1:{row['id']}",
-                recipients[row["user_id"]],
-                M1_SUBJECTS[row["kind"]],
-                row["reservation_id"],
-                now,
-            )
-        acknowledged.append(row["id"])
-    return acknowledged
 
 
 def _c_events(runtime, session, recipients, now):
@@ -192,7 +174,7 @@ def tick(engine, runtime, client):
         _repair_events(runtime, session, recipients, now)
         _notify_affected_approvals(runtime, session, recipients, now)
         try:
-            acknowledged = _m1_events(session, recipients, now, client)
+            acknowledged = enqueue_m1_events(session, recipients, now, client)
         except httpx.HTTPError:
             pass  # Leave the source facts pending for the next tick.
     if acknowledged:
