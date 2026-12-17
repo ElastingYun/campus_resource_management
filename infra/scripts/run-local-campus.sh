@@ -100,7 +100,7 @@ for key in ("CAMPUS_LOCAL_HUB_URL", "CAMPUS_LOCAL_M1_URL", "CAMPUS_LOCAL_WEB_URL
     address = os.environ[key]
     for _ in range(100):
         try:
-            if httpx.get(f"{address}/health/ready", timeout=1).status_code == 200:
+            if httpx.get(f"{address}/health/ready", timeout=1, trust_env=False).status_code == 200:
                 break
         except httpx.HTTPError:
             pass
@@ -110,7 +110,7 @@ for key in ("CAMPUS_LOCAL_HUB_URL", "CAMPUS_LOCAL_M1_URL", "CAMPUS_LOCAL_WEB_URL
 PY
 printf '\n校园资源平台 %s/\n演示邮箱 http://127.0.0.1:%s/\n合成账号和初始口令见 docs/development-local-campus.md。Ctrl-C 关闭服务。\n' "$CAMPUS_LOCAL_WEB_URL" "$CAMPUS_LOCAL_MAIL_PORT"
 while true; do
-  curl --silent --fail --max-time 55 -X POST -H "Authorization: Bearer $CAMPUS_LOCAL_JOB_TOKEN" "$CAMPUS_LOCAL_HUB_URL/api/v1/local/jobs" >/dev/null || true
+  curl --noproxy 127.0.0.1 --silent --fail --max-time 55 -X POST -H "Authorization: Bearer $CAMPUS_LOCAL_JOB_TOKEN" "$CAMPUS_LOCAL_HUB_URL/api/v1/local/jobs" >/dev/null || true
   for child in "${children[@]}"; do kill -0 "$child"; done
   sleep 3
 done
