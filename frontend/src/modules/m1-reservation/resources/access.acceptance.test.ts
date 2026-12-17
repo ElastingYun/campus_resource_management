@@ -16,7 +16,11 @@ if (origin && !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin))
     "B HTTP acceptance only permits the disposable loopback launcher",
   );
 const network = globalThis.fetch.bind(globalThis);
-const permissions = {
+const permissions = import.meta.env.VITE_CAMPUS_LOCAL_SYSTEM === "1" ? {
+  read: "resources.read",
+  manage: "resources.manage",
+  createRooms: "resources.create",
+} : {
   read: "synthetic.resource.read",
   manage: "synthetic.resource.manage",
   createRooms: "synthetic.resource.create",

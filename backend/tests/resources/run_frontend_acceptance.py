@@ -42,7 +42,7 @@ def verify_source(root: Path) -> None:
             raise ValueError("Acceptance source differs from its pinned manifest")
 
 
-def initialize(uri: str) -> None:
+def initialize(uri: str, *, migrated: bool = False) -> None:
     import psycopg
     from sqlalchemy import create_engine, insert, text
 
@@ -55,17 +55,19 @@ def initialize(uri: str) -> None:
     database = Database(uri)
     # C's frozen standalone baseline and B's private test fixture only. This does
     # not claim to migrate or validate the full A/C/E shared Alembic graph.
-    migrate(database)
+    if not migrated:
+        migrate(database)
     engine = create_engine("postgresql+psycopg://", creator=lambda: psycopg.connect(uri))
     try:
-        metadata.create_all(engine)
+        if not migrated:
+            metadata.create_all(engine)
         with engine.begin() as connection:
             for identifier, code in ((1, "B-LOCAL"), (9007199254740993, "B-BIG")):
                 connection.execute(
                     insert(rooms).values(
                         id=identifier,
                         code=code,
-                        name="合成教室",
+                        name="合成大号教室" if code == "B-BIG" else "合成教室",
                         location="合成测试区域",
                         access_scope="campus",
                         department_id=None,
@@ -80,13 +82,15 @@ def initialize(uri: str) -> None:
             AuditService(database),
             AuthSettings(timedelta(minutes=10), timedelta(minutes=5), 30),
         )
-        management = frozenset(
-            {"synthetic.resource.read", "synthetic.resource.manage", "synthetic.resource.create"}
-        )
+        prefix = "resources" if migrated else "synthetic.resource"
+        read = frozenset({f"{prefix}.read"})
+        management = read | {f"{prefix}.manage", f"{prefix}.create"}
+        manager = management | {"m2.submit"} if migrated else management
         for name, permissions, all_rooms in (
-            ("b-manager", management, True),
-            ("b-reader", frozenset({"synthetic.resource.read"}), False),
+            ("b-manager", manager, True),
+            ("b-reader", read, False),
             ("b-scoped", management, False),
+            ("b-service", read, True),
         ):
             auth.provision_user(
                 username=name,
@@ -117,7 +121,9 @@ def stop(process) -> None:
         process.wait(timeout=5)
 
 
-def run_browser(frontend: Path, origin: str, temporary: Path, channel: str | None) -> int:
+def run_browser(
+    frontend: Path, origin: str, temporary: Path, channel: str | None, *, shared_host: bool = False
+) -> int:
     import httpx
 
     node = shutil.which("node")
@@ -132,6 +138,10 @@ def run_browser(frontend: Path, origin: str, temporary: Path, channel: str | Non
     )
     environment.pop("VITE_B_RESOURCE_ACCEPTANCE_ORIGIN", None)
     environment.pop("B_RESOURCE_BROWSER_CHANNEL", None)
+    environment.pop("B_RESOURCE_HOST_ACCEPTANCE", None)
+    if shared_host:
+        environment["B_RESOURCE_HOST_ACCEPTANCE"] = "1"
+        environment["VITE_CAMPUS_LOCAL_SYSTEM"] = "1"
     if channel:
         environment["B_RESOURCE_BROWSER_CHANNEL"] = channel
     process = None
@@ -158,7 +168,9 @@ def run_browser(frontend: Path, origin: str, temporary: Path, channel: str | Non
                         raise RuntimeError("Isolated Vite service exited before readiness")
                     try:
                         response = client.get(
-                            "/src/modules/m1-reservation/resources/browser/index.html"
+                            "/"
+                            if shared_host
+                            else "/src/modules/m1-reservation/resources/browser/index.html"
                         )
                         if response.status_code == 200:
                             break

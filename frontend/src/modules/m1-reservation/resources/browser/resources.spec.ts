@@ -1,38 +1,6 @@
 import { test, expect } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import { login, beginRoom, save, openBigRoomSeat } from "./helpers";
 const entry = "/src/modules/m1-reservation/resources/browser/index.html";
-const syntheticPassword = "synthetic-b-resource-password";
-async function login(page: Page, account = "b-manager") {
-  await page.getByLabel("账号", { exact: true }).fill(account);
-  await page.getByLabel("密码", { exact: true }).fill(syntheticPassword);
-  await page.getByRole("button", { name: "登录", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "教室与座位管理", exact: true }),
-  ).toBeVisible();
-  await expect(page.locator(".room-choice").first()).toBeVisible();
-}
-async function beginRoom(page: Page, code: string) {
-  await page.getByRole("button", { name: "新增教室", exact: true }).click();
-  await page.locator("#resource-code").fill(code);
-  await page.locator("#room-name").fill("浏览器合成教室");
-  await page.locator("#room-location").fill("隔离验收区");
-}
-async function save(
-  page: Page,
-  method: "POST" | "PATCH",
-  suffix: string | RegExp,
-) {
-  const response = page.waitForResponse(
-    (value) =>
-      value.request().method() === method &&
-      (typeof suffix === "string"
-        ? new URL(value.url()).pathname.endsWith(suffix)
-        : suffix.test(new URL(value.url()).pathname)),
-  );
-  await page.getByRole("button", { name: "保存", exact: true }).click();
-  expect((await response).status()).toBe(method === "POST" ? 201 : 200);
-  await expect(page.locator(".editor")).toHaveCount(0);
-}
 
 test("real browser creates, edits and rereads room/seat with a string BIGINT", async ({
   page,
@@ -44,10 +12,10 @@ test("real browser creates, edits and rereads room/seat with a string BIGINT", a
   await save(page, "POST", "/rooms");
   await expect(page.locator(".room-choice")).toHaveCount(1);
   await page.getByRole("button", { name: "编辑教室", exact: true }).click();
-  await page.locator("#room-name").fill("浏览器修改教室");
+  await page.locator("#room-name").fill(`浏览器修改教室-${code}`);
   await save(page, "PATCH", /\/rooms\/\d+$/);
   await expect(
-    page.getByRole("heading", { name: "浏览器修改教室", exact: true }),
+    page.getByRole("heading", { name: `浏览器修改教室-${code}`, exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "新增座位", exact: true }).click();
   await page.locator("#resource-code").fill("BROWSER-01");
@@ -84,20 +52,12 @@ test("real browser creates, edits and rereads room/seat with a string BIGINT", a
     .getByRole("button", { name: "查询", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "浏览器修改教室", exact: true }),
+    page.getByRole("heading", { name: `浏览器修改教室-${code}`, exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("cell", { name: "导轨插座", exact: true }),
   ).toBeVisible();
-  await page.locator("#room-search").fill("B-BIG");
-  await page
-    .locator(".room-panel form.filters")
-    .getByRole("button", { name: "查询", exact: true })
-    .click();
-  await expect(page.locator(".room-choice")).toHaveCount(1);
-  await expect(page.locator(".seat-panel .eyebrow")).toHaveText("B-BIG");
-  await page.getByRole("button", { name: "新增座位", exact: true }).click();
-  await expect(page.locator(".editor")).toContainText("9007199254740993");
+  await openBigRoomSeat(page);
   await page.locator("#resource-code").fill(`BIG-${info.project.name}`);
   const bigResponse = page.waitForResponse(
     (value) =>
