@@ -106,3 +106,23 @@ def deliver(engine, *, port=1025, limit=20):
                 )
                 .values(**amounts)
             )
+
+
+def enqueue_m1_events(session, recipients, now, client):
+    """Acknowledge one deliverable batch, keeping unresolved rows for later scans."""
+    after_id = 0
+    while True:
+        pending = client.get("/api/v1/local/notification-outbox", params={"after_id": after_id})
+        pending.raise_for_status()
+        rows = pending.json()
+        acknowledged = []
+        for row in rows:
+            recipient = recipients.get(row["user_id"])
+            subject = M1_SUBJECTS.get(row["kind"])
+            if not recipient or not subject:
+                continue
+            enqueue(session, f"m1:{row['id']}", recipient, subject, row["reservation_id"], now)
+            acknowledged.append(row["id"])
+        if acknowledged or len(rows) < 100 or rows[-1]["id"] <= after_id:
+            return acknowledged
+        after_id = rows[-1]["id"]
