@@ -1,4 +1,5 @@
 """CI-only synthetic directory: not B's service or an approved resource policy."""
+
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,10 +11,20 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.headers.get("Authorization") != "Bearer " + os.environ["CAMPUS_RESOURCES_SERVICE_TOKEN"]:
+        if (
+            self.headers.get("Authorization")
+            != "Bearer " + os.environ["CAMPUS_RESOURCES_SERVICE_TOKEN"]
+        ):
             self.send_error(403)
             return
-        room = {"id": "1", "name": "Synthetic C reference room", "location": "CI only", "access_scope": "campus", "department_id": None, "enabled": True}
+        room = {
+            "id": "1",
+            "name": "Synthetic C reference room",
+            "location": "CI only",
+            "access_scope": "campus",
+            "department_id": None,
+            "enabled": True,
+        }
         path = urlparse(self.path).path
         if path == "/api/v1/resources/rooms/1":
             value = room

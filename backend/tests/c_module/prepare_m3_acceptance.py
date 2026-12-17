@@ -27,6 +27,10 @@ def prepare(source: Path, output: Path) -> None:
     for name in names.decode().split("\0"):
         if not name.startswith(("backend/", "docs/", "database/")):
             continue
+        # The isolated suite imports the complete pinned E module below.
+        # Mixing current-only files with that revision can hide incompatibilities.
+        if name.startswith(E_MODULE + "/"):
+            continue
         path = root / name
         if not path.is_file() or path.is_symlink() or path.name == ".env":
             raise ValueError("Unexpected C source file")

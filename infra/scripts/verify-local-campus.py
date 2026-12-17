@@ -381,7 +381,8 @@ def run():
     assert mail
     print(
         "PASS: shared login and isolation, M1 booking/code scope/cancel, M2 conflict/approval/"
-        "release, M3 repair/return/accept/rate, layered M1 restrictions, SMTP delivery, RBAC, catalog"
+        "release, M3 repair/return/accept/rate, layered M1 restrictions, "
+        "SMTP delivery, RBAC, catalog"
     )
 
 

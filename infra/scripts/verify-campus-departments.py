@@ -70,7 +70,8 @@ def check(origin):
         room_codes.update(own_rooms)
     inventory = check_inventory(origin, login(origin, "admin"), room_codes)
     print(
-        f"PASS admin: {len(room_codes)} rooms, {sum(map(len, inventory.values()))} seats, additions enabled"
+        f"PASS admin: {len(room_codes)} rooms, "
+        f"{sum(map(len, inventory.values()))} seats, additions enabled"
     )
 
     slot = (datetime.now(ZoneInfo("Asia/Shanghai")) + timedelta(days=2)).replace(

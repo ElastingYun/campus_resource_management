@@ -6,15 +6,16 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 import httpx
+from fastapi import Depends, Request
+from pydantic import Field
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
 from app.main import create_app as create_base_app
 from app.modules.m1_reservation.errors import M1Error
 from app.modules.m1_reservation.identity import CurrentUser, get_current_user
 from app.modules.m1_reservation.models import NotificationOutbox
 from app.modules.m1_reservation.restrictions import PERMISSIONS
-from fastapi import Depends, Request
-from pydantic import Field
-from sqlalchemy import select, update
-from sqlalchemy.orm import Session
 
 
 def create_app():

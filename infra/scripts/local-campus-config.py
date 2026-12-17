@@ -6,6 +6,9 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+from fastapi import FastAPI
+from sqlalchemy import select
+
 from app.common.audit.service import AuditService
 from app.common.auth.database import Database
 from app.common.auth.domain import utcnow
@@ -14,9 +17,7 @@ from app.config import Settings
 from app.database import build_engine
 from app.modules.m2_approval.runtime import ComponentRuntime
 from app.modules.m2_approval.settings import ComponentConfiguration
-from fastapi import FastAPI
 from scripts.seed import apply_seeds
-from sqlalchemy import select
 
 STUDENT_PERMISSIONS = frozenset({"m1:reservation:use"})
 ADMIN_BASE = frozenset(

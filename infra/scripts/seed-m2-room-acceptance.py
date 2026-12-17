@@ -14,6 +14,8 @@ def main():
         or os.environ.get("CAMPUS_DB_NAME") != "campus_m2_live"
     ):
         raise SystemExit("Requires the dedicated disposable M2 CI database")
+    from sqlalchemy import insert
+
     from app.common.audit.service import AuditService
     from app.common.auth.database import Database
     from app.common.auth.service import AuthService, AuthSettings
@@ -21,7 +23,6 @@ def main():
     from app.database import build_engine
     from app.modules.m2_approval.settings import ComponentConfiguration
     from app.modules.resources.tables import rooms
-    from sqlalchemy import insert
 
     settings = Settings()
     configuration = ComponentConfiguration.from_file(settings.c_config_file)
@@ -108,7 +109,8 @@ if __name__ == "__main__":
         main()
     except Exception as error:
         print(
-            f"::error file=infra/scripts/seed-m2-room-acceptance.py::Synthetic seed failed with {type(error).__name__}",
+            "::error file=infra/scripts/seed-m2-room-acceptance.py::"
+            f"Synthetic seed failed with {type(error).__name__}",
             file=sys.stderr,
         )
         raise

@@ -4,6 +4,10 @@ import os
 from datetime import UTC, datetime, timedelta
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
 from app.common.notifications.local import (
     M1_SUBJECTS,
     M2_SUBJECTS,
@@ -17,9 +21,6 @@ from app.modules.m3_repair.tables import (
     ticket_workflow,
     tickets,
 )
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
 
 REPAIR_DEADLINES = {
     "REPORTED": ("ASSIGN", 8, "m3.assign"),

@@ -6,12 +6,6 @@ from typing import Annotated
 from uuid import UUID
 
 import httpx
-from app.common.auth.domain import Principal, ServiceError
-from app.common.auth.m3_adapter import M3Permissions, install_m3_identity
-from app.modules.m2_approval.clients import HttpM1Gateway
-from app.modules.m3_repair.contracts import TicketError
-from app.modules.m3_repair.local_workflow import RepairBridge, create_workflow_router
-from app.modules.m3_repair.tables import ticket_workflow, tickets
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from local_identity import identity_router
@@ -19,6 +13,13 @@ from local_notifications import tick as notification_tick
 from m2_resources import create_app as create_resource_host
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
+
+from app.common.auth.domain import Principal, ServiceError
+from app.common.auth.m3_adapter import M3Permissions, install_m3_identity
+from app.modules.m2_approval.clients import HttpM1Gateway
+from app.modules.m3_repair.contracts import TicketError
+from app.modules.m3_repair.local_workflow import RepairBridge, create_workflow_router
+from app.modules.m3_repair.tables import ticket_workflow, tickets
 
 
 class RepairPolicy:

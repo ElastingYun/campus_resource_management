@@ -6,12 +6,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from app.config import Settings
-from app.database import build_engine
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+
+from app.config import Settings
+from app.database import build_engine
 
 MAX_BODY = 128 * 1024
 REQUEST_HEADERS = {
