@@ -16,7 +16,7 @@
 | 申请提交 | `POST /m2/applications` | 201，完整申请视图 |
 | 授权列表 | `GET /m2/applications?limit=50&offset=0` | 申请数组；当前不提供 total、排序参数或状态筛选 |
 | 详情 | `GET /m2/applications/{id}` | 完整申请视图 |
-| 当前审批待办 | `GET /m2/review-tasks?limit=50&offset=0` | 当前节点、权限与资源范围内的申请数组 |
+| 当前审批待办 | `GET /m2/review-tasks?limit=50&offset=0` | 当前节点、权限与资源范围内的申请数组。按申请保存的截止规则在分页前排除已过期待办，普通列表和详情仍可按权限查询。超时状态由后台扫描更新 |
 | 节点决定 | `POST /m2/applications/{id}/decisions` | 更新后的申请视图 |
 | 可执行操作 | `GET /m2/applications/{id}/actions` | 申请 ID、当前版本、allowed_actions |
 | 占用处理进度 | `GET /m2/applications/{id}/integration` | 当前版本/代次、集成状态与精简操作状态；见[C-37](c37-integration-progress.md) |

@@ -322,9 +322,13 @@ class ApprovalService:
             }
 
     def list_applications(self, principal, *, limit, offset, tasks_only=False):
+        now = aware(self.clock())
         with self.database.transaction() as conn:
             rows = conn.execute(
                 """SELECT * FROM c_applications a WHERE
+                   (NOT %s OR deadline>%s OR
+                    (deadline=%s AND NOT (rules->>'deadline_inclusive')::boolean))
+                   AND
                    ((NOT %s AND applicant_id=%s) OR
                     (NOT %s AND %s AND (%s OR room_id=ANY(%s))) OR
                     (%s AND (%s OR room_id=ANY(%s)) AND review_status='REVIEWING' AND NOT revoked
@@ -336,6 +340,9 @@ class ApprovalService:
                            WHERE d.application_id=a.id AND d.actor_id=%s)))))
                    ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s""",
                 (
+                    tasks_only,
+                    now,
+                    now,
                     tasks_only,
                     principal.subject_id,
                     tasks_only,

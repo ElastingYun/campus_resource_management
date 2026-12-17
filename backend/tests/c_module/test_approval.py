@@ -409,3 +409,30 @@ def test_campus_actions_exclude_previous_reviewer(case):
     other = case.approval.actions(case.principals["second"], app_id)
     assert other["allowed_actions"] == ["APPROVE", "REJECT"]
     assert decide(case, pending, reviewer="second")["review_status"] == "PASSED"
+
+
+@pytest.mark.parametrize("inclusive", [True, False])
+def test_review_tasks_filter_expired_before_pagination(case, inclusive):
+    case.approval.workflow_for = lambda *_: replace(case.workflow, deadline_inclusive=inclusive)
+    older = submit(case, key="older")
+    case.clock.now += timedelta(minutes=1)
+    case.approval.workflow_for = lambda *_: replace(
+        case.workflow,
+        steps=(Step("review.first", timedelta(minutes=2)),),
+        deadline_inclusive=inclusive,
+    )
+    newer = submit(case, key="newer")
+    reviewer = case.principals["first"]
+
+    def first_task():
+        tasks = case.approval.list_applications(reviewer, limit=1, offset=0, tasks_only=True)
+        return [task["id"] for task in tasks]
+
+    assert first_task() == [newer["id"]]
+    case.clock.now += timedelta(minutes=2)
+    assert first_task() == [older["id"] if inclusive else newer["id"]]
+    case.clock.now += timedelta(microseconds=1)
+    assert first_task() == [older["id"]]
+    assert case.approval.get(reviewer, UUID(newer["id"]))["review_status"] == "REVIEWING"
+    assert case.approval.expire_due() == 1
+    assert first_task() == [older["id"]]
