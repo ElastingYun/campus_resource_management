@@ -67,7 +67,7 @@ def initialize(uri: str, *, migrated: bool = False) -> None:
                     insert(rooms).values(
                         id=identifier,
                         code=code,
-                        name="合成教室",
+                        name="合成大号教室" if code == "B-BIG" else "合成教室",
                         location="合成测试区域",
                         access_scope="campus",
                         department_id=None,

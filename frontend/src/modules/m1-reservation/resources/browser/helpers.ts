@@ -32,3 +32,23 @@ export async function save(
   expect((await response).status()).toBe(method === "POST" ? 201 : 200);
   await expect(page.locator(".editor")).toHaveCount(0);
 }
+
+export async function openBigRoomSeat(page: Page) {
+  const seats = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname ===
+        "/api/v1/resources/rooms/9007199254740993/seats",
+  );
+  await page.locator("#room-search").fill("B-BIG");
+  await page
+    .locator(".room-panel form.filters")
+    .getByRole("button", { name: "查询", exact: true })
+    .click();
+  expect((await seats).status()).toBe(200);
+  await expect(page.locator(".room-choice")).toHaveCount(1);
+  await expect(page.locator('.room-choice[aria-pressed="true"]')).toContainText("合成大号教室");
+  await expect(page.locator("#seat-list-title")).toHaveText("合成大号教室");
+  await page.getByRole("button", { name: "新增座位", exact: true }).click();
+  await expect(page.locator(".editor")).toContainText("所属教室：合成大号教室");
+}

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { login, beginRoom, save } from "./helpers";
+import { login, beginRoom, save, openBigRoomSeat } from "./helpers";
 const entry = "/src/modules/m1-reservation/resources/browser/index.html";
 
 test("real browser creates, edits and rereads room/seat with a string BIGINT", async ({
@@ -57,15 +57,7 @@ test("real browser creates, edits and rereads room/seat with a string BIGINT", a
   await expect(
     page.getByRole("cell", { name: "导轨插座", exact: true }),
   ).toBeVisible();
-  await page.locator("#room-search").fill("B-BIG");
-  await page
-    .locator(".room-panel form.filters")
-    .getByRole("button", { name: "查询", exact: true })
-    .click();
-  await expect(page.locator(".room-choice")).toHaveCount(1);
-  await expect(page.locator(".seat-panel .eyebrow")).toHaveText("B-BIG");
-  await page.getByRole("button", { name: "新增座位", exact: true }).click();
-  await expect(page.locator(".editor")).toContainText("9007199254740993");
+  await openBigRoomSeat(page);
   await page.locator("#resource-code").fill(`BIG-${info.project.name}`);
   const bigResponse = page.waitForResponse(
     (value) =>

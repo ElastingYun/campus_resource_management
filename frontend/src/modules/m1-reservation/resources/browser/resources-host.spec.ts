@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { login, save } from "./helpers";
+import { login, save, openBigRoomSeat } from "./helpers";
 
 test("shared App persists room and seat edits and shares one C login with M2", async ({
   page,
@@ -88,14 +88,7 @@ test("shared App keeps reader and scoped manager capabilities separate and prese
   await save(page, "POST", "/rooms/1/seats");
   await page.getByRole("button", { name: "退出登录", exact: true }).click();
   await login(page);
-  await page.locator("#room-search").fill("B-BIG");
-  await page
-    .locator(".room-panel form.filters")
-    .getByRole("button", { name: "查询", exact: true })
-    .click();
-  await expect(page.locator(".seat-panel .eyebrow")).toHaveText("B-BIG");
-  await page.getByRole("button", { name: "新增座位", exact: true }).click();
-  await expect(page.locator(".editor")).toContainText("9007199254740993");
+  await openBigRoomSeat(page);
   await page.locator("#resource-code").fill(`HOST-BIG-${info.project.name}`);
   await save(page, "POST", "/rooms/9007199254740993/seats");
   await page.screenshot({
