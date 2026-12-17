@@ -436,3 +436,12 @@ def test_review_tasks_filter_expired_before_pagination(case, inclusive):
     assert case.approval.get(reviewer, UUID(newer["id"]))["review_status"] == "REVIEWING"
     assert case.approval.expire_due() == 1
     assert first_task() == [older["id"]]
+
+
+def test_campus_apply_sends_saved_department(case):
+    case.approval.workflow_for = lambda *_: replace(case.workflow, campus_policy=True)
+    pending = decide(case, submit(case))
+    decide(case, pending, reviewer="second")
+    with case.db.transaction() as conn:
+        operation = conn.execute("SELECT payload FROM c_m1_operations").fetchone()
+    assert operation["payload"]["applicant_department"] == "D1"

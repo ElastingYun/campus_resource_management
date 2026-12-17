@@ -42,3 +42,39 @@ def test_release_before_apply_preserves_the_terminal_receipt(client, clock, seed
     assert snapshot.status_code == 200
     seats = snapshot.json()["seats"]
     assert seats and all(seat["available"] for seat in seats)
+
+
+def test_m2_rechecks_department_at_apply_and_replays_conflict(client, clock, seeded, engine):
+    from sqlalchemy import text
+
+    room = seeded["rooms"]["LIB-101"]
+    headers = auth("m2-test-service", perms=(PERMISSIONS["m2_approval"],))
+    body = {
+        "source": "M2",
+        "source_id": str(uuid4()),
+        "room_id": str(room),
+        "starts_at": local(2, 10).isoformat(),
+        "ends_at": local(2, 11).isoformat(),
+        "operation_id": str(uuid4()),
+        "kind": "APPLY",
+        "generation": 1,
+        "applicant_department": "D1",
+    }
+    api = "/api/v1/m1/operations/apply"
+
+    def change_scope(department):
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE rooms SET access_scope='department', department_id=:d WHERE id=:r"),
+                {"d": department, "r": room},
+            )
+
+    change_scope("D2")
+    assert client.post(api, headers=headers, json=body).json()["result"] == "CONFLICT"
+    legacy = {**body, "source_id": str(uuid4()), "operation_id": str(uuid4())}
+    del legacy["applicant_department"]
+    assert client.post(api, headers=headers, json=legacy).json()["result"] == "CONFLICT"
+    change_scope("D1")
+    assert client.post(api, headers=headers, json=body).json()["result"] == "CONFLICT"
+    body.update(operation_id=str(uuid4()), source_id=str(uuid4()))
+    assert client.post(api, headers=headers, json=body).json()["result"] == "APPLIED"
