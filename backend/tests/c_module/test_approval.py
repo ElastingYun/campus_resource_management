@@ -392,3 +392,20 @@ def test_action_query_uses_current_node_scope_and_permissions(case):
         )
         outsider = login(client, "outsider")
         assert client.get(path, headers={"Authorization": "Bearer " + outsider}).status_code == 404
+
+
+def test_campus_actions_exclude_previous_reviewer(case):
+    case.approval.workflow_for = lambda principal, room: replace(case.workflow, campus_policy=True)
+    first = case.principals["first"]
+    case.principals["first"] = replace(first, permissions=first.permissions | {"review.second"})
+    application = submit(case)
+    app_id = UUID(application["id"])
+    pending = decide(case, application)
+    actions = case.approval.actions(case.principals["first"], app_id)
+    assert actions["allowed_actions"] == ["REVOKE"]
+    with pytest.raises(ServiceError) as error:
+        decide(case, pending, key="second-attempt")
+    assert error.value.code == "ALREADY_REVIEWED"
+    other = case.approval.actions(case.principals["second"], app_id)
+    assert other["allowed_actions"] == ["APPROVE", "REJECT"]
+    assert decide(case, pending, reviewer="second")["review_status"] == "PASSED"
