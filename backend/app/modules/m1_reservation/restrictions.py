@@ -58,6 +58,7 @@ def apply(
     now: datetime,
     tz: ZoneInfo,
     integration: bool = False,
+    applicant_department: str | None = None,
 ) -> tuple[SeatRestriction, bool, list[int]]:
     """Returns (restriction, created, ids of active reservations it overlaps)."""
     _authorize(user, source_type, source_id)
@@ -111,6 +112,10 @@ def apply(
         assert end is not None
         if (
             not room.enabled
+            or (
+                room.access_scope == "department"
+                and (not applicant_department or room.department_id != applicant_department)
+            )
             or now >= start
             or start.date() != end.date()
             or start.time() < room.open_time

@@ -179,6 +179,8 @@ class ApprovalService:
             "generation": row["generation"],
             "kind": kind,
         }
+        if kind == "APPLY" and row["rules"].get("campus_policy"):
+            payload["applicant_department"] = row["rules"]["applicant_department"]
         conn.execute(
             """INSERT INTO c_m1_operations
                (id,application_id,generation,kind,payload,due_at) VALUES (%s,%s,%s,%s,%s,%s)""",

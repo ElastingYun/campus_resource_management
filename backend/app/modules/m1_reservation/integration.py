@@ -30,6 +30,8 @@ class RestrictionOperation(BaseModel):
     generation: int = Field(ge=1)
     kind: Literal["APPLY", "RELEASE"]
 
+    applicant_department: str | None = Field(default=None, min_length=1, max_length=64)
+
     @field_validator("room_id")
     @classmethod
     def bigint(cls, value: str) -> str:
@@ -63,7 +65,9 @@ def execute(
     if not _authorized(user, data.source):
         raise M1Error(403, "forbidden", "无权写入该来源的座位限制")
     operation_id, source_id = str(data.operation_id), str(data.source_id)
-    fingerprint = sha256(data.model_dump_json().encode()).hexdigest()
+    # Preserve the original fingerprint for existing receipts, including M3 ends_at=null.
+    excluded = {"applicant_department"} if data.applicant_department is None else set()
+    fingerprint = sha256(data.model_dump_json(exclude=excluded).encode()).hexdigest()
     for lock_key in (f"operation:{operation_id}", f"{data.source}:{source_id}"):
         session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 7105))))
     existing = session.get(RestrictionReceipt, operation_id)
@@ -99,6 +103,7 @@ def execute(
                     now=now,
                     tz=tz,
                     integration=True,
+                    applicant_department=data.applicant_department,
                 )
                 result = "APPLIED"
             except M1Error as error:
