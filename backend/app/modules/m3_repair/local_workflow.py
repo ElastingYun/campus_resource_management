@@ -44,7 +44,8 @@ def _row(session, ticket_id, *, lock=False):
     return row
 
 
-def _facts(session, ticket_id):
+def _facts(session, row, principal):
+    ticket_id = row["id"]
     stored = (
         session.execute(select(ticket_workflow).where(ticket_workflow.c.ticket_id == ticket_id))
         .mappings()
@@ -61,7 +62,22 @@ def _facts(session, ticket_id):
         .mappings()
         .one_or_none()
     )
-    return {**stored, "escalation": dict(escalation) if escalation else None}
+    previously_repaired = None
+    if row["status"] == "AWAITING_ACCEPTANCE" and has(principal, "m3.accept", row["room_id"]):
+        previously_repaired = session.scalar(
+            select(ticket_events.c.id)
+            .where(
+                ticket_events.c.ticket_id == ticket_id,
+                ticket_events.c.actor_id == str(principal.subject_id),
+                ticket_events.c.action.in_(("start", "complete")),
+            )
+            .limit(1)
+        )
+    return {
+        **stored,
+        "escalation": dict(escalation) if escalation else None,
+        "previously_repaired": bool(previously_repaired),
+    }
 
 
 def _save(session, ticket_id, **changes):
@@ -101,7 +117,7 @@ class RepairBridge:
                 or not has(self.principal, "m3.start", room_id)
             ):
                 raise TicketError(403, "forbidden", "只有被指派的维修人可以开工")
-            starts_at = _facts(session, ticket_id).get("restriction_started_at")
+            starts_at = _facts(session, row, self.principal).get("restriction_started_at")
             if starts_at is None:
                 starts_at = datetime.now(UTC)
                 _save(session, ticket_id, restriction_started_at=starts_at)
@@ -176,7 +192,12 @@ def _actions(row, facts, principal, now):
         actions.append("transfer")
     if status == "REPAIRING" and worker:
         actions.append("complete")
-    if status == "AWAITING_ACCEPTANCE" and has(principal, "m3.accept", room) and not worker:
+    if (
+        status == "AWAITING_ACCEPTANCE"
+        and has(principal, "m3.accept", room)
+        and not worker
+        and not facts["previously_repaired"]
+    ):
         actions.extend(("accept", "return"))
     if (
         status == "ACCEPTED"
@@ -247,7 +268,7 @@ def create_workflow_router(current, auth, audit, resources):
             .offset(offset)
         ).mappings()
         return {
-            "items": [_view(row, _facts(session, row["id"]), principal) for row in rows],
+            "items": [_view(row, _facts(session, row, principal), principal) for row in rows],
             "offset": offset,
             "limit": 50,
         }
@@ -257,7 +278,7 @@ def create_workflow_router(current, auth, audit, resources):
         row = _row(session, str(ticket_id))
         if not accessible(row, principal):
             raise TicketError(404, "ticket_not_found", "工单不存在")
-        result = _view(row, _facts(session, row["id"]), principal)
+        result = _view(row, _facts(session, row, principal), principal)
         try:
             result["room_name"] = resources.get_room(result["room_id"]).name
         except ServiceError:
@@ -296,7 +317,7 @@ def create_workflow_router(current, auth, audit, resources):
             .mappings()
             .one_or_none()
         )
-        facts = _facts(session, ticket_id_str)
+        facts = _facts(session, row, principal)
         if existing:
             if (existing["action"], existing["actor_id"], existing["request_fingerprint"]) != (
                 action,
@@ -307,6 +328,13 @@ def create_workflow_router(current, auth, audit, resources):
             return _view(row, facts, principal)
         if data.expected_version != row["version"]:
             raise TicketError(409, "ticket_changed", "工单已更新，请重新加载")
+        if (
+            action in ("accept", "return")
+            and row["status"] == "AWAITING_ACCEPTANCE"
+            and has(principal, "m3.accept", row["room_id"])
+            and facts["previously_repaired"]
+        ):
+            raise TicketError(403, "self_acceptance", "参与该单维修的人员不能验收")
         if action not in _actions(row, facts, principal, now):
             raise TicketError(403, "action_forbidden", "当前状态或权限不允许该操作")
         if action in ("complete", "return", "transfer") and not data.note:
@@ -326,18 +354,6 @@ def create_workflow_router(current, auth, audit, resources):
                 for user in auth.staff_for_room("m3.start", str(row["room_id"]))
             ):
                 raise TicketError(422, "invalid_assignee", "维修人员不符合教室范围或权限")
-        if action in ("accept", "return"):
-            previously_repaired = session.scalar(
-                select(ticket_events.c.id)
-                .where(
-                    ticket_events.c.ticket_id == ticket_id_str,
-                    ticket_events.c.actor_id == str(principal.subject_id),
-                    ticket_events.c.action.in_(("start", "complete")),
-                )
-                .limit(1)
-            )
-            if previously_repaired:
-                raise TicketError(403, "self_acceptance", "参与该单维修的人员不能验收")
         if action == "complete":
             _save(session, ticket_id_str, work_note=data.note)
         elif action == "return":
@@ -397,7 +413,7 @@ def create_workflow_router(current, auth, audit, resources):
             after_status=after,
             now=now,
         )
-        result = _view(new, _facts(session, ticket_id_str), principal)
+        result = _view(new, _facts(session, new, principal), principal)
         session.commit()
         return result
 
