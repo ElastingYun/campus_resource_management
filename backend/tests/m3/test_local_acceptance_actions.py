@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, insert
 from sqlalchemy.orm import Session
 
 from app.common.auth.domain import Principal
-from app.modules.m3_repair.local_workflow import _facts, _view
+from app.modules.m3_repair import local_workflow
 from app.modules.m3_repair.tables import ticket_escalations, ticket_events, ticket_workflow, tickets
 
 
@@ -48,7 +48,8 @@ def test_transferred_worker_cannot_see_acceptance_actions(action):
             principal = Principal(
                 actor, "D1", frozenset(), frozenset({"m3.accept", "m3.start"}), frozenset({"1"})
             )
-            return _view(row, _facts(session, row, principal), principal)["allowed_actions"]
+            facts = local_workflow._facts(session, row, principal)
+            return local_workflow._view(row, facts, principal)["allowed_actions"]
 
         assert actions(former) == []
         assert actions(uuid4()) == ["accept", "return"]
