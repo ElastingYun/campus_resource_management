@@ -2,7 +2,9 @@
 
 状态（2026-10-29）：本聊天 heartbeat `f-github` 已注册为 `ACTIVE`，首次真实触发时间为 `2026-10-29T09:22:53.584Z`（上海时间17:22:53），已取得锁并读取/比较远端状态。GitHub 插件读取可用、实际写入被403拒绝；本机指定 Rankyer 的推送及同账号 REST 发布已成功，见 [PR #77](https://github.com/ElastingYun/campus_resource_management/pull/77)。每轮完成与释放锁以本机日志为准；失效账号等故障场景仍需单独验证。
 
-仓库：`ElastingYun/campus_resource_management`。授权范围见[F 的开发计划](../f-development-plan.md)。已配置约 5 分钟检查间隔，绑定当前聊天，不创建独立 cron 聊天。同一时间只运行一轮，上一轮未结束时不启动第二个代码执行器。
+本文记录 [F-01 / #75](https://github.com/ElastingYun/campus_resource_management/issues/75) 与 [PR #77](https://github.com/ElastingYun/campus_resource_management/pull/77) 当时的运行方式。约 5 分钟的检查间隔和账号权限仅适用于当时的会话。重新执行前按 [AGENTS.md](../../AGENTS.md) 核对当前授权、调度和实际仓库状态。同一时间只运行一轮。
+
+F 的业务工作从 [F-02 页面验收](../requirements/f02-m3-page-acceptance.md) 和 [F-03 报修客户端](../architecture/f80-m3-ticket-client.md) 继续。F-04 由 F 与 A/E 核实 M3→M1 真实下架、验收解除和多来源叠加。F-05 在[集成跟踪表](../testing/f-integration-tracker.md)关联需求、风险、PR、固定提交和实测结果，未覆盖项单列。
 
 ## 调度、日志与锁
 

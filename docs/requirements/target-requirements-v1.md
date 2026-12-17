@@ -118,6 +118,6 @@
 | 1 | M1 真实会话、资源管理、预约与签到闭环，同时复用现有 M2 API 独立交付 `M2-05` 时间线 | [M1 后端验证](../testing/a-m1-v1-verification.md)、[资源浏览器验收](../testing/b81-resource-browser-acceptance.md)、[M2 网络验收记录](../testing/d04-c-v1-network.md) |
 | 2 | M2→M1 占用和释放，对齐可信服务身份、结果查询、并发和乱序终态 | [#23 集成事项](https://github.com/ElastingYun/campus_resource_management/issues/23)、[当前 M2 审批集成证据](../testing/c-main-approval-integration.md) |
 | 3 | M3 后端和前端接线、通知、完整验收及 M3→M1 恢复 | [M3 验收计划](../testing/e01-m3-acceptance-plan.md)、[跨模块跟踪表](../testing/f-integration-tracker.md) |
-| 4 | 全模块部署验收、Schema 演进、生产审批与回滚证据 | [工程验证](../testing/d03-quality-verification.md)、[开发运行与流水线](../development.md)、[D 的交付计划](../d-development-plan.md) |
+| 4 | 全模块部署验收、Schema 演进、生产审批与回滚证据 | [工程验证](../testing/d03-quality-verification.md)、[开发运行与流水线](../development.md)、[D 的交付记录与回滚验收条件](../testing/d-delivery-20261029.md) |
 
 既有草案或接口若与本目标规则不同，实施时引用对应需求编号，在相关任务中明确版本和兼容路径。完成验收以实际运行证据为准。
