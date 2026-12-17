@@ -5,6 +5,7 @@ import type { VueWrapper } from "@vue/test-utils";
 import { deferred, receipt } from "../booking/fixtures.test-helper";
 import type { ReservationReceipt } from "../booking/models";
 import { createPrototypeBookingGateway } from "../booking/prototype";
+import { createBookingSession } from "../booking/session";
 import { createPrototypeSeatSearchGateway } from "../seat-search/prototype";
 import SeatSearchWorkspace from "../seat-search/SeatSearchWorkspace.vue";
 import MyReservations from "./MyReservations.vue";
@@ -42,7 +43,119 @@ async function view(
   await flushPromises();
   return wrapper;
 }
+// Exercise the live UI branches with in-memory data and a retained session.
+async function recordsAfterBooking(lostRead = false) {
+  const values = new Map<string, ReservationReceipt>();
+  const recordsGateway = createPrototypeRecordsGateway(values);
+  recordsGateway.mode = "live";
+  const bookingGateway = createPrototypeBookingGateway(values);
+  bookingGateway.mode = "live";
+  if (lostRead)
+    vi.spyOn(bookingGateway, "read").mockRejectedValueOnce(
+      new Error("offline"),
+    );
+  const bookingSession = createBookingSession(bookingGateway);
+  const checkinSession = createCheckinSession(recordsGateway);
+  recordsGateway.cancel = vi.fn(async (id: string) => {
+    const latest = {
+      ...values.get(id)!,
+      status: "cancelled" as const,
+      cancelledAt: new Date().toISOString(),
+    };
+    values.set(id, latest);
+    return latest;
+  });
+  const wrapper = mount(SeatSearchWorkspace, {
+    props: {
+      gateway: { ...createPrototypeSeatSearchGateway(), mode: "live" },
+      recordsGateway,
+      bookingSession,
+      checkinSession,
+    },
+  });
+  wrappers.add(wrapper);
+  await flushPromises();
+  await wrapper.get(".search-form").trigger("submit");
+  await flushPromises();
+  await wrapper.get('[aria-label="预约 A101 01 号座位"]').trigger("click");
+  await button(wrapper, "确认预约").trigger("click");
+  await flushPromises();
+  expect(bookingSession.current!.state.phase).toBe(
+    lostRead ? "unknown" : "resolved",
+  );
+  await button(wrapper, "我的预约与签到").trigger("click");
+  await flushPromises();
+  return { wrapper, bookingSession, checkinSession, recordsGateway };
+}
 describe("B-05 observable records and check-in views", () => {
+  it("rebooks from history after a confirmed booking, requiring a fresh search and confirmation", async () => {
+    const { wrapper, bookingSession } = await recordsAfterBooking();
+    await button(wrapper, "重约此座位").trigger("click");
+    expect(wrapper.find(".my-reservations").exists()).toBe(false);
+    expect(wrapper.text()).toContain("已选历史座位 A101 / 01");
+    expect(wrapper.find(".booking-panel").exists()).toBe(false);
+    await wrapper.get("#search-hour").setValue("14");
+    await wrapper.get(".search-form").trigger("submit");
+    await flushPromises();
+    expect(bookingSession.current!.state.phase).toBe("confirming");
+    expect(wrapper.get(".booking-panel").text()).toContain("14:00");
+  });
+  it("returns to the unresolved booking before allowing a new selection", async () => {
+    const { wrapper, bookingSession } = await recordsAfterBooking(true);
+    await button(wrapper, "重约此座位").trigger("click");
+    expect(wrapper.find(".my-reservations").exists()).toBe(false);
+    expect(wrapper.get("#booking-title").text()).toBe("预约结果待核对");
+    expect(bookingSession.pending).toBe(true);
+    expect(wrapper.text()).not.toContain("已选历史座位");
+  });
+  it("clears only the cancelled reservation's code panel and stale booking receipt", async () => {
+    const { wrapper, bookingSession, checkinSession } =
+      await recordsAfterBooking();
+    await wrapper.get('[aria-label="签到预约 1"]').trigger("click");
+    await wrapper.get('[name="checkin-code"]').setValue("123456");
+    await button(wrapper, "取消预约").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".record").text()).toContain("已取消");
+    expect(wrapper.find(".checkin").exists()).toBe(false);
+    expect(checkinSession.current!.state.phase).toBe("idle");
+    expect(bookingSession.current!.visibleReceipt).toBeNull();
+    await button(wrapper, "座位查询").trigger("click");
+    expect(wrapper.find(".receipt").exists()).toBe(false);
+  });
+  it("preserves an uncertain check-in and prevents cancelling that reservation", async () => {
+    const { wrapper, checkinSession, recordsGateway } =
+      await recordsAfterBooking();
+    recordsGateway.checkIn = vi
+      .fn()
+      .mockRejectedValue(new RecordsError("offline", true));
+    await wrapper.get('[aria-label="签到预约 1"]').trigger("click");
+    await wrapper.get('[name="checkin-code"]').setValue("123456");
+    await wrapper.get(".checkin form").trigger("submit");
+    await flushPromises();
+    expect(checkinSession.pending).toBe(true);
+    expect(button(wrapper, "取消预约").attributes("disabled")).toBeDefined();
+    expect(recordsGateway.cancel).not.toHaveBeenCalled();
+  });
+  it("blocks check-in during cancellation and re-enables it on definite refusal", async () => {
+    const { wrapper, recordsGateway } = await recordsAfterBooking();
+    const held = deferred<void>();
+    recordsGateway.cancel = vi.fn(async () => {
+      await held.promise;
+      throw new RecordsError("预约已开始，无法取消");
+    });
+    const check = vi.spyOn(recordsGateway, "checkIn");
+    await wrapper.get('[aria-label="签到预约 1"]').trigger("click");
+    await wrapper.get('[name="checkin-code"]').setValue("123456");
+    await button(wrapper, "取消预约").trigger("click");
+    await wrapper.get(".checkin form").trigger("submit");
+    expect(check).not.toHaveBeenCalled();
+    held.resolve();
+    await flushPromises();
+    expect(wrapper.get(".my-reservations [role=alert]").text()).toContain(
+      "无法取消",
+    );
+    expect(button(wrapper, "确认签到").attributes("disabled")).toBeUndefined();
+  });
   it("hides a retained flow belonging to another configured identity source", async () => {
     const sessionGateway = createPrototypeRecordsGateway(records());
     const session = createCheckinSession(sessionGateway);
