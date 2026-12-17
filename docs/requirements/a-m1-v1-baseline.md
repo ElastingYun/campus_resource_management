@@ -2,7 +2,7 @@
 
 状态：**Draft / 待团队评审。** 第 2 节的需求来自课程任务书；第 3 节是第一版代码为能运行而选的**暂定**行为，团队确认或否决后，再按需求变更修改代码和测试。
 
-关联：[接口契约](../architecture/a-m1-api-v1.md)、[验证记录](../testing/a-m1-v1-verification.md)、[A 的开发计划](../a-m1-development-guide.md)、[B 的需求草案](b01-m1-ui-and-resources.md)。
+关联：[接口契约](../architecture/a-m1-api-v1.md)、[验证记录](../testing/a-m1-v1-verification.md)、[M1 后端手册](../a-m1-handbook.md)、[早期计划与参考项目分析（PR #3）](https://github.com/ElastingYun/campus_resource_management/pull/3)、[B 的需求草案](b01-m1-ui-and-resources.md)。
 
 ## 1. 范围
 
