@@ -196,6 +196,13 @@ function discardStaleReceipt(id: string) {
   if (booking.value.visibleReceipt?.id === id && booking.value.close())
     invalidate();
 }
+watch(
+  () => checkinSession?.current?.cancellation.state.result,
+  (result) => {
+    if (result) discardStaleReceipt(result.id);
+  },
+  { immediate: true },
+);
 function beforeUnload(event: BeforeUnloadEvent) {
   if (pending.value) {
     event.preventDefault();

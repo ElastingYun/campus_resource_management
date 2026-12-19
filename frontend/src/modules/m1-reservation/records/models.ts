@@ -48,3 +48,16 @@ export class RecordsError extends Error {
     super(message);
   }
 }
+
+export function matchesReservation(
+  latest: ReservationReceipt,
+  original: ReservationReceipt,
+): boolean {
+  return (
+    latest.id === original.id &&
+    latest.seatId === original.seatId &&
+    latest.roomId === original.roomId &&
+    Date.parse(latest.startAt) === Date.parse(original.startAt) &&
+    Date.parse(latest.endAt) === Date.parse(original.endAt)
+  );
+}
