@@ -66,15 +66,6 @@ export function createHttpBookingGateway(options: {
       throw new BookingError("登录信息无效，请重新登录。");
     if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(intent.key))
       throw new BookingError("预约请求标识无效，请重新选择。");
-    // A's current request schema is numeric. Do not round an unsafe BIGINT.
-    const seatId = Number(intent.seat.id);
-    if (
-      method === "POST" &&
-      (!Number.isSafeInteger(seatId) || String(seatId) !== intent.seat.id)
-    )
-      throw new BookingError(
-        "座位编号超出当前接口的安全范围，请联系管理员确认接口格式。",
-      );
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
@@ -103,7 +94,7 @@ export function createHttpBookingGateway(options: {
         ...(method === "POST"
           ? {
               body: JSON.stringify({
-                seat_id: seatId,
+                seat_id: intent.seat.id,
                 start_at: intent.startAt,
                 hours: intent.hours,
               }),

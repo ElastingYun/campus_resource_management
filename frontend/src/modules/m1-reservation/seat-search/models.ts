@@ -1,3 +1,5 @@
+import { isIdentifier } from "../booking/models";
+
 export type Outlet = "none" | "fixed" | "rail";
 export const outletLabels: Record<Outlet, string> = {
   none: "无插座",
@@ -82,7 +84,7 @@ export function validQuery(
     query.hours >= 1 &&
     query.hours <= settings.maxHours &&
     ["", "none", "fixed", "rail"].includes(query.outlet) &&
-    (query.roomId === "" || /^[1-9]\d*$/.test(query.roomId))
+    (query.roomId === "" || isIdentifier(query.roomId))
   );
 }
 export function businessDate(now: Date, timeZone: string): string {
