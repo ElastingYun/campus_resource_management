@@ -60,6 +60,7 @@ async function read<T>(path: string, payload?: { body: object; key: string }): P
 }
 
 async function selectTicket(ticket: Ticket) {
+  if (pending.value && selected.value?.id !== ticket.id) return;
   const current = ++selection;
   selected.value = ticket;
   selectedRoomName.value = undefined;
@@ -79,6 +80,7 @@ async function selectTicket(ticket: Ticket) {
   await detail;
 }
 async function load(id = selected.value?.id) {
+  if (pending.value) return;
   loading.value = true;
   try {
     const result = await read<{ items: Ticket[] }>(`${base}?offset=${offset.value}`);
@@ -158,7 +160,7 @@ onMounted(() => {
       <button v-if="pendingReport" type="button" :disabled="busy" @click="report(true)">恢复上次报修</button>
     </form>
     <section class="repair-panel" aria-label="工单列表">
-      <h2>可访问的工单</h2><button :disabled="loading || busy" @click="load()">刷新工单</button>
+      <h2>可访问的工单</h2><button :disabled="loading || busy || !!pending" @click="load()">刷新工单</button>
       <p v-if="loading" role="status">正在读取工单…</p>
       <p v-else-if="tickets.length === 0">暂无工单。</p>
       <ul><li v-for="item in tickets" :key="item.id">
@@ -166,8 +168,8 @@ onMounted(() => {
           {{ statuses[item.status] ?? item.status }} · {{ item.description }}
         </button>
       </li></ul>
-      <button v-if="offset" :disabled="loading" @click="offset -= 50; load()">上一页</button>
-      <button v-if="tickets.length === 50" :disabled="loading" @click="offset += 50; load()">下一页</button>
+      <button v-if="offset" :disabled="loading || busy || !!pending" @click="offset -= 50; load()">上一页</button>
+      <button v-if="tickets.length === 50" :disabled="loading || busy || !!pending" @click="offset += 50; load()">下一页</button>
     </section>
     <section v-if="selected" class="repair-panel" aria-label="工单详情">
       <h2>工单详情</h2>
