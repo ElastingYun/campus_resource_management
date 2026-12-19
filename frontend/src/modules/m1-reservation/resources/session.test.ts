@@ -171,23 +171,47 @@ describe("live resource configuration patches", () => {
   }
   it("preserves untouched opening seconds and only sends edited settings", async () => {
     const { gateway, flow } = live();
-    const room = { ...(await gateway.listRooms({})).items[0]!, open_time: "08:00:45" };
+    const initial = (await gateway.listRooms({})).items[0]!;
+    const room = await gateway.updateRoom(
+      initial.id,
+      {
+        name: initial.name,
+        code: initial.code,
+        location: initial.location,
+        open_time: "08:00:45",
+      },
+      initial.revision,
+    );
     const patch = vi.spyOn(gateway, "updateRoom");
     flow.open("room", room);
     flow.state.draft.name = "A901";
     await flow.save();
+    expect(flow.state.saveError).toBe("");
+    expect(flow.state.form).toBeNull();
     expect(patch).toHaveBeenCalledWith(room.id, {
       name: "A901", code: room.code, location: room.location,
     }, room.revision);
-    flow.open("room", room);
+
+    const readRoom = async () =>
+      (await gateway.listRooms({})).items.find((r) => r.id === room.id)!;
+    const renamed = await readRoom();
+    expect(renamed).toMatchObject({ name: "A901", open_time: "08:00:45" });
+    expect(renamed.revision).not.toBe(room.revision);
+    flow.open("room", renamed);
     Object.assign(flow.state.draft, {
       enabled: !room.enabled, close_time: "21:15", access_scope: "department", department_id: "math",
     });
     await flow.save();
+    expect(flow.state.saveError).toBe("");
+    expect(flow.state.form).toBeNull();
     expect(patch).toHaveBeenLastCalledWith(room.id, {
-      name: room.name, code: room.code, location: room.location, enabled: !room.enabled,
+      name: "A901", code: room.code, location: room.location, enabled: !room.enabled,
       close_time: "21:15", access_scope: "department", department_id: "math",
-    }, room.revision);
+    }, renamed.revision);
+    expect(await readRoom()).toMatchObject({
+      name: "A901", open_time: "08:00:45", close_time: "21:15", enabled: !room.enabled,
+      access_scope: "department", department_id: "math",
+    });
   });
   it("keeps outlet edits separate from explicit seat availability changes", async () => {
     const { gateway, flow } = live();
@@ -197,14 +221,27 @@ describe("live resource configuration patches", () => {
     flow.open("seat", seat, room.id);
     flow.state.draft.outlet_type = "rail";
     await flow.save();
+    expect(flow.state.saveError).toBe("");
+    expect(flow.state.form).toBeNull();
     expect(patch).toHaveBeenCalledWith(seat.id, {
       code: seat.code, outlet_type: "rail",
     }, seat.revision);
-    flow.open("seat", seat, room.id);
+
+    const readSeat = async () =>
+      (await gateway.listSeats(room.id, {})).items.find((s) => s.id === seat.id)!;
+    const updated = await readSeat();
+    expect(updated).toMatchObject({ outlet_type: "rail", enabled: seat.enabled });
+    expect(updated.revision).not.toBe(seat.revision);
+    flow.open("seat", updated, room.id);
     flow.state.draft.enabled = !seat.enabled;
     await flow.save();
+    expect(flow.state.saveError).toBe("");
+    expect(flow.state.form).toBeNull();
     expect(patch).toHaveBeenLastCalledWith(seat.id, {
-      code: seat.code, outlet_type: seat.outlet_type, enabled: !seat.enabled,
-    }, seat.revision);
+      code: seat.code, outlet_type: "rail", enabled: !seat.enabled,
+    }, updated.revision);
+    expect(await readSeat()).toMatchObject({
+      outlet_type: "rail", enabled: !seat.enabled,
+    });
   });
 });
