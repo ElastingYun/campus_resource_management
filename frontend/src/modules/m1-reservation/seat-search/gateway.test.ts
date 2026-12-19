@@ -100,6 +100,8 @@ describe("B seat search HTTP adapter", () => {
   });
   it.each([
     { seat_id: Number.MAX_SAFE_INTEGER + 1 },
+    { seat_id: "9223372036854775808" },
+    { room_id: "10000000000000000000" },
     { available: "true" },
     { reasons: null },
     { outlet_type: "wireless" },
@@ -169,6 +171,13 @@ describe("B seat search HTTP adapter", () => {
     await expect(
       second.gateway.search({ ...query, outlet: "none" }),
     ).rejects.toThrow("数据不完整");
+  });
+  it("rejects an out-of-range room filter before querying", async () => {
+    const { gateway, request } = await setup();
+    await expect(
+      gateway.search({ ...query, roomId: "9223372036854775808" }),
+    ).rejects.toThrow("有效");
+    expect(request).toHaveBeenCalledTimes(1);
   });
   it.each(["2032-02-30", "not-a-date"])(
     "rejects invalid calendar date %s without a search request",

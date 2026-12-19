@@ -17,31 +17,38 @@ function setup(data: unknown = wireReceipt(), status = 201) {
   return { request, gateway };
 }
 describe("B booking HTTP adapter", () => {
-  it("recovers through the real adapter using identical POST bytes, then GET", async () => {
-    const { gateway, request } = setup();
-    request
-      .mockReset()
-      .mockRejectedValueOnce(new TypeError("response lost"))
-      .mockResolvedValueOnce(Response.json(wireReceipt(), { status: 200 }))
-      .mockResolvedValueOnce(Response.json(wireReceipt()));
-    const flow = createBookingFlow(gateway, () => "original-wire-key");
-    flow.open(selection());
-    await flow.confirm();
-    expect(flow.state.phase).toBe("unknown");
-    await flow.recover();
-    expect(flow.state.phase).toBe("resolved");
-    expect(request.mock.calls.map((call) => call[1]?.method)).toEqual([
-      "POST",
-      "POST",
-      "GET",
-    ]);
-    expect(request.mock.calls[1]?.[1]?.body).toBe(
-      request.mock.calls[0]?.[1]?.body,
-    );
-    expect(request.mock.calls[1]?.[1]?.headers).toEqual(
-      request.mock.calls[0]?.[1]?.headers,
-    );
-  });
+  it.each([1, "9007199254740993", "9223372036854775807"])(
+    "keeps seat %s exact through a lost response, replay and detail read",
+    async (seatId) => {
+      const original = selection();
+      original.seat.id = String(seatId);
+      const receipt = { ...wireReceipt(), seat_id: seatId };
+      const { request, gateway } = setup();
+      request
+        .mockRejectedValueOnce(new TypeError("response lost"))
+        .mockResolvedValueOnce(Response.json(receipt, { status: 200 }))
+        .mockResolvedValueOnce(Response.json(receipt));
+      const flow = createBookingFlow(gateway, () => "original-wire-key");
+      flow.open(original);
+      await flow.confirm();
+      expect(flow.state.phase).toBe("unknown");
+      await flow.recover();
+      expect(flow.state.phase).toBe("resolved");
+      expect(flow.state.receipt?.seatId).toBe(original.seat.id);
+      expect(request.mock.calls.map(([, init]) => init?.method)).toEqual([
+        "POST",
+        "POST",
+        "GET",
+      ]);
+      const first = request.mock.calls[0]?.[1];
+      expect(JSON.parse(String(first?.body)).seat_id).toBe(original.seat.id);
+      expect(first?.headers).toMatchObject({
+        "Idempotency-Key": "original-wire-key",
+      });
+      expect(request.mock.calls[1]?.[1]?.body).toBe(first?.body);
+      expect(request.mock.calls[1]?.[1]?.headers).toEqual(first?.headers);
+    },
+  );
   it("retains a known ID and never POSTs again when the following GET fails", async () => {
     const { gateway, request } = setup();
     request
@@ -114,7 +121,7 @@ describe("B booking HTTP adapter", () => {
         },
       });
       expect(JSON.parse(String(options?.body))).toEqual({
-        seat_id: 1,
+        seat_id: "1",
         start_at: intent().startAt,
         hours: 2,
       });
@@ -131,15 +138,35 @@ describe("B booking HTTP adapter", () => {
       "Idempotency-Key",
     );
   });
-  it("blocks unsafe numeric request identifiers before sending", async () => {
+  it.each([
+    "0",
+    "-1",
+    "01",
+    "1e3",
+    "9223372036854775808",
+    "10000000000000000000",
+    Number.MAX_SAFE_INTEGER + 1,
+  ])("blocks invalid seat IDs before sending: %j", async (id) => {
     const { request, gateway } = setup();
     const original = intent();
-    original.seat.id = "9007199254740993";
+    Object.assign(original.seat, { id });
     await expect(gateway.create(original)).rejects.toMatchObject({
       uncertain: false,
     });
     expect(request).not.toHaveBeenCalled();
   });
+  it.each(["9007199254740992", Number.MAX_SAFE_INTEGER + 1])(
+    "does not confirm a rounded or adjacent seat ID %j",
+    async (seatId) => {
+      const { gateway, request } = setup({ ...wireReceipt(), seat_id: seatId });
+      const original = intent();
+      original.seat.id = "9007199254740993";
+      await expect(gateway.create(original)).rejects.toMatchObject({
+        uncertain: true,
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+    },
+  );
   it("can read a lossless decimal-string reservation ID", async () => {
     const { request, gateway } = setup(
       { ...wireReceipt(), id: "9007199254740993" },

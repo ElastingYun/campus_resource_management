@@ -1,3 +1,4 @@
+import { isIdentifier } from "../booking/models";
 import { localStart, reasonLabels, SearchError, validQuery } from "./models";
 import type {
   Outlet,
@@ -23,7 +24,7 @@ function positive(value: unknown): number {
 }
 function identifier(value: unknown): string {
   if (typeof value === "number") return String(positive(value));
-  if (typeof value === "string" && /^[1-9]\d*$/.test(value)) return value;
+  if (isIdentifier(value)) return value;
   throw malformed();
 }
 function textField(value: unknown): string {

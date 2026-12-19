@@ -24,7 +24,11 @@ B / hrzhao7；关联 [Issue #29](https://github.com/ElastingYun/campus_resource_
 | POST `/api/v1/m1/reservations` | Idempotency-Key；JSON `{seat_id, start_at, hours}`；创建201或同键重放200 |
 | GET `/api/v1/m1/reservations/{id}` | 200，当前用户获授权的预约详情 |
 
-`start_at` 直接使用所选查询响应的带偏移时刻，hours 保持原值，不按浏览器时区重算。A 当前请求 seat_id 为 JSON 整数，只有能安全往返的正整数才转 Number；超出 JS 安全范围时在发送前拒绝，等待 A 的字符串表达约定。返回 ID 可为安全整数或十进制字符串，超大数字拒绝解析，字符串不转 Number。
+`start_at` 沿用查询响应中带偏移的时刻，`hours` 保持原值，避免按浏览器时区重算。
+
+**#90 接入后的编号约定**（[SYS-03](../requirements/target-requirements-v1.md)）：查询和确认接受范围为 `1` 到 `9223372036854775807` 的十进制字符串，拒绝前导零。兼容旧响应中的正安全整数，拒绝已可能丢失精度的 JSON 数字。首次 POST 和同键重放均原样发送字符串 `seat_id`，例如 `"9007199254740993"`。回执必须与所选座位逐位相同，否则保留待核对状态。
+
+本地系统的[联调脚本](../../infra/scripts/verify-local-campus.py)已使用字符串提交。[M1 请求模型](../../backend/app/modules/m1_reservation/schemas.py)目前将字符串校验并转换为 Python 整数，生成的 OpenAPI 仍声明为整数。若后端收紧类型，需由 A 和 B 同步验证字符串输入。
 
 预约响应校验 id、seat_id、room_id、位置名称、带时区起止/创建时间、状态及 nullable 签到/取消字段。座位、教室和起止必须与原意图一致；GET 的预约 ID 也必须匹配。只接受 booked、checked_in、cancelled、no_show，并检查关键状态/时间一致性。重放找到的预约可能已取消或违约，页面显示当前状态，不把它显示为有效预约。
 
