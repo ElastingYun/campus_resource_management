@@ -20,10 +20,16 @@ interface Directory {
 const directory = ref<Directory>();
 const selectedUser = ref("");
 const editRoles = ref<string[]>([]);
-const editRooms = ref<string[]>([]);
+const selectedRoomIds = ref<string[]>([]);
 const rooms = ref<{ id: string; name: string }[]>([]);
-const originalUnavailable = computed(() => directory.value?.users.find((row) => row.id === selectedUser.value)
-  ?.room_ids.filter((id) => !rooms.value.some((room) => room.id === id)) ?? []);
+const visibleRoomIds = computed(() => new Set(rooms.value.map((room) => room.id)));
+const editRooms = computed({
+  get: () => selectedRoomIds.value.filter((id) => visibleRoomIds.value.has(id)),
+  set: (visibleSelection: string[]) => {
+    const hiddenSelection = selectedRoomIds.value.filter((id) => !visibleRoomIds.value.has(id));
+    selectedRoomIds.value = [...new Set([...visibleSelection, ...hiddenSelection])];
+  },
+});
 const allRooms = ref(false);
 const enabled = ref(true);
 const username = ref("");
@@ -51,7 +57,7 @@ async function send(path: string, method = "GET", body?: object) {
 function choose() {
   const user = directory.value?.users.find((row) => row.id === selectedUser.value);
   editRoles.value = user?.role_names ?? [];
-  editRooms.value = user?.room_ids.filter((id) => rooms.value.some((room) => room.id === id)) ?? [];
+  selectedRoomIds.value = [...(user?.room_ids ?? [])];
   allRooms.value = user?.all_rooms ?? false;
   enabled.value = user?.enabled ?? true;
 }
@@ -63,10 +69,7 @@ async function loadRooms() {
     available.push(...result.items);
     if (available.length >= result.total || result.items.length === 0) break;
   }
-  // Keep edits to visible rooms and restore existing grants that just became visible.
-  const selected = new Set([...editRooms.value, ...originalUnavailable.value]);
   rooms.value = available;
-  editRooms.value = available.filter((room) => selected.has(room.id)).map((room) => room.id);
 }
 
 async function refreshRooms() {
@@ -94,7 +97,7 @@ async function run(kind: "read" | "role" | "user") {
       newPermissions.value = [];
     } else if (kind === "user") {
       const access = { role_names: editRoles.value,
-        room_ids: [...editRooms.value, ...originalUnavailable.value], all_rooms: allRooms.value };
+        room_ids: selectedRoomIds.value, all_rooms: allRooms.value };
       if (selectedUser.value) {
         await send(`/api/v1/auth/users/${selectedUser.value}/access`, "PUT", { ...access, enabled: enabled.value });
       } else {
