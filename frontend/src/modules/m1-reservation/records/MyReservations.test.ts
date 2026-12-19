@@ -61,6 +61,7 @@ async function recordsAfterBooking(lostRead = false) {
       ...values.get(id)!,
       status: "cancelled" as const,
       cancelledAt: new Date().toISOString(),
+      cancelReason: "user_cancelled",
     };
     values.set(id, latest);
     return latest;
@@ -155,6 +156,93 @@ describe("B-05 observable records and check-in views", () => {
       "无法取消",
     );
     expect(button(wrapper, "确认签到").attributes("disabled")).toBeUndefined();
+  });
+  it("discards a stale booking receipt when cancellation completes on another tab", async () => {
+    const { wrapper, bookingSession, recordsGateway } =
+      await recordsAfterBooking();
+    const cancel = recordsGateway.cancel!;
+    const held = deferred<void>();
+    recordsGateway.cancel = vi.fn(async (id, owner) => {
+      await held.promise;
+      return cancel(id, owner);
+    });
+    await button(wrapper, "取消预约").trigger("click");
+    await button(wrapper, "座位查询").trigger("click");
+    expect(bookingSession.current!.visibleReceipt?.id).toBe("1");
+    held.resolve();
+    await flushPromises();
+    expect(bookingSession.current!.visibleReceipt).toBeNull();
+    expect(wrapper.find(".receipt").exists()).toBe(false);
+  });
+  it("retains a lost cancellation across views and verifies the original reservation with GET", async () => {
+    const { wrapper, bookingSession, checkinSession, recordsGateway } =
+      await recordsAfterBooking();
+    const cancel = recordsGateway.cancel!;
+    recordsGateway.cancel = vi.fn(async (id, owner) => {
+      await cancel(id, owner);
+      throw new RecordsError("lost response", true);
+    });
+    const read = vi.spyOn(recordsGateway, "read");
+    // An initial read may still see the write as pending.
+    read.mockResolvedValueOnce(bookingSession.current!.visibleReceipt!);
+    await button(wrapper, "取消预约").trigger("click");
+    await flushPromises();
+    expect(checkinSession.pending).toBe(true);
+    expect(button(wrapper, "取消预约").attributes("disabled")).toBeDefined();
+
+    await button(wrapper, "座位查询").trigger("click");
+    await button(wrapper, "我的预约与签到").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("取消结果尚未确认");
+    await button(wrapper, "查询原预约取消结果").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("已核实取消成功");
+    expect(checkinSession.pending).toBe(false);
+    expect(bookingSession.current!.visibleReceipt).toBeNull();
+    expect(recordsGateway.cancel).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(2);
+    for (const args of read.mock.calls) {
+      expect(args).toEqual(["1", "prototype-student"]);
+    }
+  });
+  it("isolates an in-flight cancellation by account and requires the original account to verify", async () => {
+    const actor = ref("A");
+    const gateway = createPrototypeRecordsGateway(records());
+    gateway.mode = "live";
+    gateway.currentActorId = () => actor.value;
+    gateway.list = vi.fn(async (_query, owner) => ({
+      items: owner === "A" ? [receipt()] : [],
+      limit: 20,
+      offset: 0,
+    }));
+    gateway.violations = vi.fn().mockResolvedValue([]);
+    const held = deferred<ReservationReceipt>();
+    gateway.cancel = vi.fn().mockReturnValue(held.promise);
+    gateway.read = vi.fn().mockResolvedValue({ ...receipt(), status: "checked_in" });
+    const session = createCheckinSession(gateway);
+    const wrapper = await view(gateway, session);
+    await button(wrapper, "取消预约").trigger("click");
+    expect(session.pending).toBe(true);
+    actor.value = "B";
+    held.resolve({
+      ...receipt(),
+      status: "cancelled",
+      cancelReason: "user_cancelled",
+    });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("预约 #7");
+    expect(wrapper.text()).not.toContain("查询原预约取消结果");
+    expect(gateway.read).not.toHaveBeenCalled();
+    actor.value = "A";
+    await flushPromises();
+    expect(button(wrapper, "取消预约").attributes("disabled")).toBeDefined();
+    expect(button(wrapper, "输入现场码").attributes("disabled")).toBeDefined();
+    await button(wrapper, "查询原预约取消结果").trigger("click");
+    await flushPromises();
+    expect(gateway.read).toHaveBeenCalledExactlyOnceWith("7", "A");
+    expect(wrapper.text()).toContain("预约已签到");
+    expect(wrapper.text()).not.toContain("已核实取消成功");
+    expect(session.pending).toBe(false);
   });
   it("hides a retained flow belonging to another configured identity source", async () => {
     const sessionGateway = createPrototypeRecordsGateway(records());

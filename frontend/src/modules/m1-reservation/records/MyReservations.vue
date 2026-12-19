@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { reservationLabels } from "../booking/models";
 import type { ReservationReceipt } from "../booking/models";
 import type { CheckinSession } from "./checkin";
@@ -48,9 +48,8 @@ const loading = ref(false),
   error = ref(""),
   violationError = ref("");
 const code = ref("");
-const cancellation = shallowRef<ReservationReceipt>();
-const cancelling = computed(() => cancellation.value?.id);
-const cancelError = ref("");
+const cancellation = computed(() => flow.value?.cancellation);
+let mounted = false;
 let generation = 0,
   violationGeneration = 0;
 let controller: AbortController | undefined,
@@ -89,8 +88,6 @@ function clear() {
   violations.value = undefined;
   error.value = "";
   violationError.value = "";
-  cancelError.value = "";
-  cancellation.value = undefined;
   code.value = "";
   query.offset = 0;
   loading.value = false;
@@ -113,7 +110,6 @@ async function load() {
     );
     if (current === generation && actor.value === owner) {
       page.value = result;
-      cancelError.value = "";
       for (const item of result.items) {
         if (item.status !== "booked") reconcileStatus(item);
       }
@@ -164,12 +160,13 @@ function reconcileStatus(item: ReservationReceipt) {
   emit("reservationChanged", item.id);
 }
 function select(item: ReservationReceipt) {
-  if (cancelling.value === item.id) return;
+  if (cancellation.value?.blocks(item.id)) return;
   code.value = "";
   flow.value?.open(item);
 }
 async function submit() {
-  if (cancelling.value && flow.value?.visibleReceipt?.id === cancelling.value) return;
+  const item = flow.value?.visibleReceipt;
+  if (item && cancellation.value?.blocks(item.id)) return;
   const entered = code.value;
   code.value = "";
   await flow.value?.submit(entered);
@@ -182,22 +179,15 @@ async function recover() {
 function checkingIn(id: string) {
   return flow.value?.visibleReceipt?.id === id && flow.value.pending;
 }
-async function cancel(item: ReservationReceipt) {
-  const owner = actor.value;
-  if (!owner || !props.gateway.cancel || cancelling.value || checkingIn(item.id)) return;
-  cancellation.value = item;
-  cancelError.value = "";
-  try {
-    const result = await props.gateway.cancel(item.id, owner);
-    if (owner !== actor.value || cancellation.value !== item) return;
+watch(
+  () => cancellation.value?.state.result,
+  (result) => {
+    if (!result) return;
     reconcileStatus(result);
-    await load();
-  } catch (cause) {
-    if (owner === actor.value && cancellation.value === item) cancelError.value = message(cause);
-  } finally {
-    if (cancellation.value === item) cancellation.value = undefined;
-  }
-}
+    if (mounted) void load();
+  },
+  { immediate: true },
+);
 function time(value: string) {
   return new Intl.DateTimeFormat("zh-CN", {
     timeZone: props.businessTimeZone!,
@@ -218,6 +208,7 @@ watch(
   { flush: "sync" },
 );
 onMounted(() => {
+  mounted = true;
   void load();
   void loadViolations();
 });
@@ -280,18 +271,22 @@ onUnmounted(clear);
           </p>
           <button
             v-if="item.status === 'booked'"
-            :disabled="!canCheckin || flow?.state.phase !== 'idle' || cancelling === item.id"
+            :disabled="!canCheckin || flow?.state.phase !== 'idle' || cancellation?.blocks(item.id)"
             :aria-label="`签到预约 ${item.id}`"
             @click="select(item)"
           >
             输入现场码
           </button>
-          <button v-if="gateway.cancel && item.status === 'booked' && Date.parse(item.startAt) > Date.now()"
-            :disabled="!!cancelling || checkingIn(item.id)" @click="cancel(item)">取消预约</button>
+          <button
+            v-if="gateway.cancel && item.status === 'booked' && Date.parse(item.startAt) > Date.now()"
+            :disabled="!cancellation || cancellation.pending || cancellation.blocks(item.id) || checkingIn(item.id)"
+            @click="cancellation?.submit(item)"
+          >
+            取消预约
+          </button>
           <button v-if="gateway.mode === 'live'" @click="emit('rebook', item)">重约此座位</button>
         </article>
       </div>
-      <p v-if="cancelError" role="alert">{{ cancelError }}</p>
       <nav class="pagination" aria-label="预约分页">
         <button :disabled="loading || query.offset === 0" @click="move(-1)">
           上一页</button
@@ -306,6 +301,15 @@ onUnmounted(clear);
         </button>
       </nav>
     </template>
+    <section v-if="cancellation?.state.message" aria-label="取消预约结果">
+      <p :role="cancellation.state.phase === 'rejected' ? 'alert' : 'status'">
+        <span v-if="cancellation.targetId">预约 #{{ cancellation.targetId }} · </span>
+        {{ cancellation.state.message }}
+      </p>
+      <button v-if="cancellation.state.phase === 'unknown'" @click="cancellation.recover()">
+        查询原预约取消结果
+      </button>
+    </section>
     <section
       v-if="flow?.visibleReceipt && flow.state.phase !== 'idle'"
       class="checkin"
@@ -328,8 +332,8 @@ onUnmounted(clear);
             type="password"
             autocomplete="off"
             maxlength="32"
-            :disabled="flow.busy || cancelling === flow.visibleReceipt.id" /></label
-        ><button type="submit" :disabled="!code.trim() || flow.busy || cancelling === flow.visibleReceipt.id">
+            :disabled="flow.busy || cancellation?.blocks(flow.visibleReceipt.id)" /></label
+        ><button type="submit" :disabled="!code.trim() || flow.busy || cancellation?.blocks(flow.visibleReceipt.id)">
           确认签到
         </button>
       </form>

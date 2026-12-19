@@ -1,7 +1,8 @@
 import { computed, reactive, shallowReactive } from "vue";
+import { createCancellation } from "./cancellation";
 import { isIdentifier } from "../booking/models";
 import type { ReservationReceipt } from "../booking/models";
-import { RecordsError } from "./models";
+import { matchesReservation, RecordsError } from "./models";
 import type { RecordsGateway } from "./models";
 
 /** The application owns this object, outside keyed views. Codes are never retained. */
@@ -36,13 +37,11 @@ export function createCheckinSession(gateway: RecordsGateway) {
     );
     const pending = computed(() => busy.value || state.phase === "unknown");
     let original: ReservationReceipt | null = null;
+    const cancellation = createCancellation(gateway, owner, actor, (id) =>
+      pending.value && original?.id === id,
+    );
     const matches = (item: ReservationReceipt) =>
-      original &&
-      item.id === original.id &&
-      item.seatId === original.seatId &&
-      item.roomId === original.roomId &&
-      Date.parse(item.startAt) === Date.parse(original.startAt) &&
-      Date.parse(item.endAt) === Date.parse(original.endAt);
+      original && matchesReservation(item, original);
     const requireOwner = () => {
       if (actor() !== owner) throw new RecordsError("请使用原账号核对签到。");
     };
@@ -73,6 +72,7 @@ export function createCheckinSession(gateway: RecordsGateway) {
     }
     return {
       state,
+      cancellation,
       get busy() {
         return busy.value;
       },
@@ -88,6 +88,7 @@ export function createCheckinSession(gateway: RecordsGateway) {
           actor() !== owner ||
           mode === "unconfigured" ||
           item.status !== "booked" ||
+          cancellation.blocks(item.id) ||
           !isIdentifier(item.id)
         )
           return false;
@@ -102,6 +103,7 @@ export function createCheckinSession(gateway: RecordsGateway) {
         if (
           !["ready", "rejected"].includes(state.phase) ||
           !original ||
+          cancellation.blocks(original.id) ||
           actor() !== owner
         )
           return;
@@ -167,11 +169,11 @@ export function createCheckinSession(gateway: RecordsGateway) {
       return flow;
     },
     get pending() {
-      return [...flows.values()].some((flow) => flow.pending);
+      return [...flows.values()].some((flow) => flow.pending || flow.cancellation.pending);
     },
     clearSettled() {
       for (const [id, flow] of flows)
-        if (!flow.pending) {
+        if (!flow.pending && !flow.cancellation.pending) {
           flow.close();
           flows.delete(id);
         }
