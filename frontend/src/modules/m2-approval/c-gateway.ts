@@ -189,9 +189,18 @@ export function createCGateway(
         DURATION_EXCEEDED: "时长超出服务端配置上限。",
         TIME_GRANULARITY: "时段不符合服务端配置粒度。",
         IDEMPOTENCY_CONFLICT: "恢复键与原请求不一致，请联系维护者核对。",
-        START_TOO_EARLY: "开始时间不满足服务端提前量要求。",
+        START_TOO_EARLY: "距离开始时间太近，请选择更晚的时段。",
+        START_TOO_FAR: "开始时间超出可申请范围，请选择更近的日期。",
+        DURATION_TOO_SHORT: "申请时长不足，请延长使用时段。",
+        ROOM_CLOSED: "所选时段不在教室开放时间内，请调整时间。",
+        ROOM_UNAVAILABLE: "该教室目前不可申请，请重新选择教室。",
+        DEPARTMENT_DENIED: "当前账号不符合该教室的院系要求，请重新选择。",
+        REVIEW_EXPIRED: "审批期限已到，请刷新查看最新状态。",
+        ALREADY_REVIEWED: "你已处理过该申请，不能再审批另一级。",
+        WRONG_REVIEWER: "你无权审批当前节点，请刷新待办。",
+        REVOCATION_CLOSED: "已超过可撤销时限，请刷新查看申请状态。",
       };
-      if (cause.serverCode && codes[cause.serverCode])
+      if (cause.serverCode && Object.hasOwn(codes, cause.serverCode))
         return new GatewayMessage(codes[cause.serverCode]);
       return new GatewayMessage(
         cause.status === 401

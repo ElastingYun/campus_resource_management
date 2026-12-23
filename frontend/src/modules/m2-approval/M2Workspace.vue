@@ -42,6 +42,25 @@ const draft = reactive<ApplicationDraft>({
 });
 const prototype = computed(() => props.gateway.mode === "prototype");
 const live = computed(() => props.gateway.mode === "live");
+// Only the classroom profile has these fixed rules. Other C hosts are configurable.
+const campus = computed(
+  () => live.value && import.meta.env.VITE_CAMPUS_LOCAL_SYSTEM === "1",
+);
+const timeHint = computed(() => {
+  if (!campus.value || !draft.startsAt) return "";
+  const start = Date.parse(draft.startsAt);
+  const end = Date.parse(draft.endsAt);
+  const hour = 3_600_000;
+  // Shanghai is UTC+8. Check instants so device offsets need not be whole hours.
+  if (start % (hour / 2) || (draft.endsAt && end % (hour / 2)))
+    return "请将起止时间调整到北京时间的整点或半点。";
+  if (draft.endsAt && (end - start < hour || end - start > 6 * hour))
+    return "请将时长调整为 1 至 6 小时。";
+  const notice = start - Date.now();
+  if (notice < 72 * hour) return "按设备时间计算，距离开始不足 72 小时。";
+  if (notice > 14 * 24 * hour) return "按设备时间计算，开始时间超过 14 天。";
+  return "";
+});
 const canWrite = computed(
   () =>
     loaded.value &&
@@ -210,6 +229,11 @@ async function act(action: "APPROVE" | "REJECT" | "REVOKE") {
     !current.allowedActions.includes(action)
   )
     return;
+  if (campus.value && action === "REJECT" && !comment.value.trim()) {
+    notice.value = "";
+    error.value = "请填写驳回理由。";
+    return;
+  }
   writing.value = true;
   error.value = "";
   notice.value = "";
@@ -405,6 +429,9 @@ onUnmounted(() => {
               rows="3"
               placeholder="例如：课程小组讨论"
             ></textarea>
+            <p v-if="campus" id="m2-window" class="window-note">
+              请提前 72 小时至 14 天申请。每次 1 至 6 小时，起止时间须为北京时间的整点或半点，且在教室开放时间内。
+            </p>
             <div class="time-fields">
               <div>
                 <label for="m2-start">开始时间</label
@@ -413,6 +440,7 @@ onUnmounted(() => {
                   v-model="draft.startsAt"
                   required
                   type="datetime-local"
+                  :aria-describedby="campus ? 'm2-window m2-time-hint' : undefined"
                 />
               </div>
               <div>
@@ -422,9 +450,13 @@ onUnmounted(() => {
                   v-model="draft.endsAt"
                   required
                   type="datetime-local"
+                  :aria-describedby="campus ? 'm2-window m2-time-hint' : undefined"
                 />
               </div>
             </div>
+            <p v-if="campus" id="m2-time-hint" aria-live="polite">
+              {{ timeHint }}
+            </p>
           </fieldset>
           <p v-if="prototype" class="muted">
             原型字段与流程供讨论，正式规则以团队确认的契约为准。
@@ -547,7 +579,9 @@ onUnmounted(() => {
                   rows="3"
                   maxlength="2000"
                   :disabled="writing || !!pending"
-                  placeholder="按服务端要求填写处理意见"
+                  :placeholder="campus && detail.allowedActions.includes('REJECT')
+                    ? '驳回时请填写理由'
+                    : '按服务端要求填写处理意见'"
                 ></textarea>
                 <div class="decision-actions">
                   <button
@@ -909,6 +943,19 @@ fieldset {
 }
 fieldset label {
   margin-top: 18px;
+}
+.window-note,
+#m2-time-hint {
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 12px 0 0;
+  color: #445b50;
+}
+#m2-time-hint {
+  color: #924018;
+}
+#m2-time-hint:empty {
+  margin: 0;
 }
 .time-fields {
   display: grid;
