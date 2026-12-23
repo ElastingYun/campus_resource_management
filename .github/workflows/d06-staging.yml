@@ -1,0 +1,54 @@
+name: D06 isolated campus
+"on":
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: d06-campus-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance:
+    name: ${{ github.event_name == 'push' && 'Deploy tested main' || 'Isolated PR integration test' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Check isolation and blocking conditions
+        run: python3 -m unittest discover -s infra/tests -v
+      - name: Require all main push workflows for this exact commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 infra/scripts/staging_gate.py
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Prepare PostgreSQL 17 and offline-safe local routing
+        run: |
+          test -x /usr/lib/postgresql/17/bin/initdb
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+          python -m pip install uv==0.9.5
+          google-chrome --version
+      - name: Start private stack, verify real writes and Chrome, then tear down
+        run: |
+          set -euo pipefail
+          python3 infra/scripts/isolated_campus.py --browser | tee "$RUNNER_TEMP/campus.log"
+          {
+            echo '### Verified disposable campus'
+            echo '```'
+            grep -E '(^\{"commit"|^PASS|^M[123] ->|^M1 audit|[0-9]+ passed)' "$RUNNER_TEMP/campus.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
