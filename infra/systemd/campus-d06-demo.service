@@ -1,0 +1,44 @@
+[Unit]
+Description=Campus D-06 approval rehearsal
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=6
+
+[Service]
+Type=simple
+User=d06demo
+Group=campusd06
+WorkingDirectory=/opt/campus-d06/demo-current
+Environment=HOME=/opt/campus-d06/demo-home
+Environment=PATH=/opt/campus-d06/tools/python/bin:/opt/campus-d06/tools:/opt/campus-d06/tools/pg/usr/lib/postgresql/17/bin:/usr/bin:/bin
+Environment=LD_LIBRARY_PATH=/opt/campus-d06/tools/pg/usr/lib/x86_64-linux-gnu
+Environment=UV_OFFLINE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=CAMPUS_LOCAL_DATA_DIR=/opt/campus-d06/rehearsal-data
+Environment=CAMPUS_LOCAL_WEB_PORT=15241
+Environment=CAMPUS_LOCAL_HUB_PORT=18410
+Environment=CAMPUS_LOCAL_M1_PORT=18411
+Environment=CAMPUS_LOCAL_MAIL_PORT=18412
+Environment=CAMPUS_LOCAL_SMTP_PORT=18413
+Environment=CAMPUS_RELEASE_ENVIRONMENT=d06-rehearsal
+ExecStartPre=/usr/bin/test -f release.json
+ExecStartPre=/usr/bin/test -f frontend/dist/index.html
+EnvironmentFile=/opt/campus-d06/operations/demo.env
+ExecStart=/bin/bash infra/scripts/run-local-campus.sh
+Restart=no
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=90
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/campus-d06/demo-home /opt/campus-d06/rehearsal-data
+InaccessiblePaths=-/opt/campus-dev -/opt/campus-edge -/opt/campus-assistant -/opt/campus-d06/data -/opt/campus-d06/home
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=1536M
+CPUQuota=100%
+TasksMax=128
