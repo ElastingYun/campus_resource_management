@@ -1,0 +1,47 @@
+[Unit]
+Description=Campus D-06 private test instance
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=2
+
+[Service]
+Type=simple
+User=campusd06
+Group=campusd06
+WorkingDirectory=/opt/campus-d06/current
+Environment=HOME=/opt/campus-d06/home
+Environment=PATH=/opt/campus-d06/tools/python/bin:/opt/campus-d06/tools:/opt/campus-d06/tools/pg/usr/lib/postgresql/17/bin:/usr/bin:/bin
+Environment=LD_LIBRARY_PATH=/opt/campus-d06/tools/pg/usr/lib/x86_64-linux-gnu
+Environment=UV_OFFLINE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=CAMPUS_LOCAL_DATA_DIR=/opt/campus-d06/data
+Environment=CAMPUS_LOCAL_WEB_PORT=15231
+Environment=CAMPUS_LOCAL_HUB_PORT=18310
+Environment=CAMPUS_LOCAL_M1_PORT=18311
+Environment=CAMPUS_LOCAL_MAIL_PORT=18312
+Environment=CAMPUS_LOCAL_SMTP_PORT=18313
+Environment=CAMPUS_RELEASE_ENVIRONMENT=d06-staging
+ExecStartPre=/usr/bin/test -f release.json
+ExecStartPre=/usr/bin/test -f frontend/dist/index.html
+ExecStartPre=/bin/bash -c 'cd infra/scripts && python3 -c "import isolated_campus; isolated_campus.preflight()"'
+ExecStart=/bin/bash infra/scripts/run-local-campus.sh
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=90
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/campus-d06/home /opt/campus-d06/data
+InaccessiblePaths=-/opt/campus-dev -/opt/campus-edge -/opt/campus-assistant
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=1536M
+CPUQuota=100%
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target
