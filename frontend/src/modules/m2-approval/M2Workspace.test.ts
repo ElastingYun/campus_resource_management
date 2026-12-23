@@ -12,7 +12,11 @@ import type {
 } from "./models";
 
 enableAutoUnmount(afterEach);
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 async function openForm(wrapper: ReturnType<typeof mount>) {
   const button = wrapper
@@ -76,6 +80,54 @@ describe("M2 workspace observable behavior", () => {
     expect(submit.mock.calls[0]![0].purpose).toBe("测试用途");
     expect(wrapper.findAll(".record-card")).toHaveLength(4);
     expect(wrapper.get('[role="status"]').text()).toContain("没有发送真实申请");
+  });
+
+  it("shows classroom boundaries without using the device clock to veto a write", async () => {
+    vi.stubEnv("VITE_CAMPUS_LOCAL_SYSTEM", "1");
+    const clock = vi.spyOn(Date, "now");
+    const hour = 3_600_000;
+    const start = Date.parse("2026-10-29T09:00");
+    clock.mockReturnValue(start - 72 * hour);
+    const submit = vi.fn().mockRejectedValue(new GatewayMessage("请调整时段"));
+    const gateway: M2Gateway = { mode: "live", load: createPrototypeGateway().load, submit };
+    const wrapper = mount(M2Workspace, { props: { gateway } });
+    await flushPromises();
+    await openForm(wrapper);
+    await fillForm(wrapper);
+    expect(wrapper.get("#m2-window").text()).toContain("72 小时至 14 天");
+    const hint = () => wrapper.get("#m2-time-hint").text();
+    expect(hint()).toBe("");
+    for (const [time, expected] of [
+      ["09:30", "时长"], ["10:00", ""], ["10:15", "整点或半点"],
+      ["15:00", ""], ["15:30", "时长"],
+    ]) {
+      await wrapper.get("#m2-end").setValue("2026-10-29T" + time);
+      if (expected) expect(hint()).toContain(expected);
+      else expect(hint()).toBe("");
+    }
+    clock.mockReturnValue(start - 14 * 24 * hour);
+    await wrapper.get("#m2-end").setValue("2026-10-29T11:00");
+    expect(hint()).toBe("");
+    await wrapper.get("#m2-start").setValue("2026-10-29T09:30");
+    expect(hint()).toContain("超过 14 天");
+    clock.mockReturnValue(start - 72 * hour);
+    await wrapper.get("#m2-start").setValue("2026-10-29T08:30");
+    expect(hint()).toContain("不足 72 小时");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(submit).toHaveBeenCalledOnce();
+    expect(wrapper.get('[role="alert"]').text()).toContain("请调整时段");
+    expect((wrapper.get("#m2-start").element as HTMLInputElement).value)
+      .toBe("2026-10-29T08:30");
+  });
+
+  it("keeps the fixed classroom rules out of other C profiles", async () => {
+    vi.stubEnv("VITE_CAMPUS_LOCAL_SYSTEM", "0");
+    const gateway: M2Gateway = { ...createPrototypeGateway(), mode: "live" };
+    const wrapper = mount(M2Workspace, { props: { gateway } });
+    await flushPromises();
+    await openForm(wrapper);
+    expect(wrapper.find("#m2-window").exists()).toBe(false);
   });
 
   it("retains input and does not report success when submit fails", async () => {
@@ -295,6 +347,7 @@ describe("M2 workspace observable behavior", () => {
     ).toBe(false);
   });
   it("uses only backend allowed actions and the correlated detail version", async () => {
+    vi.stubEnv("VITE_CAMPUS_LOCAL_SYSTEM", "1");
     const record: ApplicationDetails = {
       id: "00000000-0000-4000-8000-000000000010",
       roomId: "1",
@@ -342,6 +395,10 @@ describe("M2 workspace observable behavior", () => {
         .findAll("button")
         .some((button) => button.text() === "通过当前节点"),
     ).toBe(false);
+    await wrapper.get("#m2-comment").setValue("   ");
+    await wrapper.get(".decision-actions button").trigger("click");
+    expect(decide).not.toHaveBeenCalled();
+    expect(wrapper.get('[role="alert"]').text()).toContain("驳回理由");
     await wrapper.get("#m2-comment").setValue("请补充资料");
     await wrapper
       .findAll("button")

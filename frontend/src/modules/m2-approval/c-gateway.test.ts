@@ -27,6 +27,34 @@ const draft = () => ({
   endsAt: "2030-01-02T11:00",
 });
 describe("C-v1 gateway contract", () => {
+  it.each([
+    [422, "START_TOO_FAR", "更近的日期"],
+    [422, "DURATION_TOO_SHORT", "延长使用时段"],
+    [422, "ROOM_CLOSED", "开放时间"],
+    [409, "ROOM_UNAVAILABLE", "重新选择教室"],
+    [403, "DEPARTMENT_DENIED", "院系要求"],
+    [409, "REVIEW_EXPIRED", "审批期限已到"],
+    [403, "ALREADY_REVIEWED", "不能再审批另一级"],
+    [403, "WRONG_REVIEWER", "无权审批当前节点"],
+    [409, "REVOCATION_CLOSED", "撤销时限"],
+    [409, "constructor", "刷新核对"],
+  ] as const)("explains %s %s without replaying writes", async (status, code, hint) => {
+    const fetch = vi.fn(async (_path, options) => options?.method === "POST"
+      ? json({ detail: { code, message: "internal" } }, status)
+      : json([]));
+    vi.stubGlobal("fetch", fetch);
+    const gateway = createCGateway(setup(), { loadRooms: async () => [room] });
+    await gateway.load();
+    const result = code === "REVOCATION_CLOSED"
+      ? gateway.revoke!(applicationId, 1)
+      : code.includes("REVIEW")
+        ? gateway.decide!(applicationId, "APPROVE", "", 1)
+        : gateway.submit(draft());
+    await expect(result).rejects.toThrow(hint);
+    expect(fetch.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+    expect(gateway.pending?.()).toBeUndefined();
+  });
+
   it("keeps applications visible and creation disabled when resource permission is unavailable", async () => {
     const fetch = vi
       .fn()
