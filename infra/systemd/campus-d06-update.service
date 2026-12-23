@@ -1,0 +1,19 @@
+[Unit]
+Description=Verify upstream and refresh only D-06 staging
+Wants=network-online.target
+After=network-online.target campus-d06.service
+ConditionPathExists=/opt/campus-d06/current/release.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /opt/campus-d06/operations/update.py
+TimeoutStartSec=18min
+# A pending/red gate reports "blocked" without changing any site.
+SuccessExitStatus=3
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/campus-d06 /var/lib/campus-d06-builds
+InaccessiblePaths=-/opt/campus-dev -/opt/campus-edge -/opt/campus-assistant /opt/campus-d06/data /opt/campus-d06/rehearsal-data

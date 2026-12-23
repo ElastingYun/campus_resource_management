@@ -1,0 +1,11 @@
+[Unit]
+Description=Check tested main for D-06 staging every ten minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=10min
+AccuracySec=30s
+Unit=campus-d06-update.service
+
+[Install]
+WantedBy=timers.target
