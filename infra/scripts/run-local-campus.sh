@@ -4,7 +4,8 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
 root="$PWD"
-for required in uv npm initdb pg_ctl createdb psql openssl; do command -v "$required" >/dev/null; done
+if [[ ! -f "$root/release.json" ]]; then command -v npm >/dev/null; fi
+for required in uv initdb pg_ctl createdb psql openssl; do command -v "$required" >/dev/null; done
 export CAMPUS_LOCAL_DIR="$(mktemp -d /tmp/campus-local.XXXXXXXX)"
 export CAMPUS_LOCAL_DATA_DIR="${CAMPUS_LOCAL_DATA_DIR:-$CAMPUS_LOCAL_DIR}"
 children=()
