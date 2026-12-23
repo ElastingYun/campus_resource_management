@@ -1,0 +1,12 @@
+# Opt in only for a clean checkout. Keep both images addressable after the next build.
+services:
+  frontend:
+    image: campus-frontend:${CAMPUS_REVISION:?Set the full Git commit}
+    build:
+      labels:
+        org.opencontainers.image.revision: ${CAMPUS_REVISION}
+  backend:
+    image: campus-backend:${CAMPUS_REVISION:?Set the full Git commit}
+    build:
+      labels:
+        org.opencontainers.image.revision: ${CAMPUS_REVISION}

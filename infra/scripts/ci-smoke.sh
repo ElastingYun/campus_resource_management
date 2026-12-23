@@ -14,7 +14,10 @@ export CAMPUS_C_CONFIG_FILE=app/modules/m2_approval/examples/runtime.synthetic.j
 export CAMPUS_RESOURCES_SERVICE_TOKEN=synthetic-ci-resource-service-token
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
-compose=(docker compose --project-name "campus-ci-${GITHUB_RUN_ID}" -f infra/compose.yaml)
+project="campus-ci-${GITHUB_RUN_ID}"
+CAMPUS_REVISION="$(git rev-parse --verify HEAD)"
+export CAMPUS_REVISION
+compose=(docker compose --project-name "$project" -f infra/compose.yaml -f infra/compose.evidence.yaml)
 cleanup() {
   result=$?
   trap - EXIT
@@ -112,3 +115,14 @@ for attempt in range(30):
 else:
     raise AssertionError("Database did not recover within bounded retries")
 CHECK
+
+# Capture only after the authenticated checks and the real outage/recovery test.
+args=(--project "$project")
+if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+  args+=(--tag "${GITHUB_REF_NAME}")
+fi
+evidence="$(python3 infra/scripts/release_evidence.py "${args[@]}")"
+printf '%s\n' "$evidence"
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  printf '### Compose release evidence\n\n```json\n%s\n```\n' "$evidence" >> "$GITHUB_STEP_SUMMARY"
+fi
